@@ -1,4 +1,5 @@
-import { defineConfig, lazyPlugins } from "vite-plus";
+import { spawn } from "node:child_process";
+import { defineConfig, lazyPlugins, type Plugin } from "vite-plus";
 import { devtools } from "@tanstack/devtools-vite";
 
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
@@ -9,6 +10,20 @@ import { VitePWA } from "vite-plugin-pwa";
 
 const API = process.env.GIT_SCM_API ?? process.env.GIT_CSM_API ?? "http://127.0.0.1:8080";
 const apiOrigin = new URL(API).origin;
+const isTermux = process.env.PREFIX?.includes("/com.termux/") ?? false;
+const termuxOpen: Plugin = {
+    name: "termux-open-url",
+    configureServer(server) {
+        if (!isTermux) return;
+        server.httpServer?.once("listening", () => {
+            const child = spawn("termux-open-url", ["http://localhost:3000"], { stdio: "inherit" });
+            child.on("error", (error) => console.error("Failed to open the app in Termux:", error));
+            child.on("exit", (code) => {
+                if (code !== 0) console.error(`termux-open-url exited with code ${code}`);
+            });
+        });
+    },
+};
 
 const config = defineConfig({
     fmt: {
@@ -24,6 +39,8 @@ const config = defineConfig({
     },
     resolve: { tsconfigPaths: true },
     server: {
+        port: 3000,
+        strictPort: isTermux,
         // Forward API calls to the Go server during `vp dev`. GIT_SCM_API overrides the target.
         proxy: {
             "/api": {
@@ -55,6 +72,7 @@ const config = defineConfig({
         },
     },
     plugins: lazyPlugins(() => [
+        termuxOpen,
         devtools(),
         tailwindcss(),
         tanstackRouter({ target: "react", autoCodeSplitting: true }),

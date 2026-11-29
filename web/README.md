@@ -9,6 +9,8 @@ pnpm install
 pnpm dev
 ```
 
+On Termux, the development server automatically opens `http://localhost:3000`.
+
 # Building For Production
 
 To build this application for production:
