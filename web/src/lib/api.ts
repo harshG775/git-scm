@@ -29,6 +29,25 @@ export interface Entry {
 export interface FileContent {
     text: string;
     etag: string;
+    /** Not valid UTF-8: `text` has replacement characters, so saving it would damage the file. */
+    lossy?: boolean;
+}
+
+/** The two sides of one file's diff. */
+export interface GitVersions {
+    original: string;
+    modified: string;
+    /** The file does not exist on the modified side. */
+    deleted: boolean;
+}
+
+/** Decodes a file's bytes so that saving unchanged text writes the same bytes: a BOM is kept. */
+export function decodeText(bytes: ArrayBuffer): { text: string; lossy?: true } {
+    try {
+        return { text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes) };
+    } catch {
+        return { text: new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes), lossy: true };
+    }
 }
 
 export interface GitChange {
@@ -250,7 +269,7 @@ export const api = {
 
     getFile: async (id: string, path: string): Promise<FileContent> => {
         const res = await request(`${project(id)}/file${q(path)}`);
-        return { text: await res.text(), etag: res.headers.get("ETag") ?? "" };
+        return { ...decodeText(await res.arrayBuffer()), etag: res.headers.get("ETag") ?? "" };
     },
 
     gitGlobalConfig: async (): Promise<GitConfig> => (await request("/api/git/config")).json(),
@@ -278,6 +297,14 @@ export const api = {
 
     gitDiff: async (id: string, path: string, staged: boolean): Promise<string> =>
         (await request(`${project(id)}/git/diff${q(path)}${staged ? "&staged=1" : ""}`)).text(),
+
+    /** Staged: HEAD against the index (`from` is a rename's old path). Else: index against the working file. */
+    gitVersions: async (id: string, path: string, staged: boolean, from?: string): Promise<GitVersions> => {
+        const params = new URLSearchParams({ path });
+        if (staged) params.set("staged", "1");
+        if (from) params.set("from", from);
+        return (await request(`${project(id)}/git/versions?${params}`)).json();
+    },
 
     gitBranches: async (id: string): Promise<GitBranches> => (await request(`${project(id)}/git/branches`)).json(),
     /** Creates the branch and switches to it. It starts at `from` (a branch, "origin/x", a tag or a commit), or at HEAD. */

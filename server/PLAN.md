@@ -21,38 +21,15 @@ API shape: see [../PLAN.md](../PLAN.md).
 - The Welcome folder browser is limited to the server user's home and, when present, `~/storage/shared`.
   Symlinks are browsable only when their targets remain inside those roots.
 - Flags: `--addr`, `--cert`, `--key`. Graceful shutdown.
-
-## Done
-- [x] `/api/health`, embedded SPA with index fallback, optional TLS, Makefile
-
-## M1
-- [x] config load/save
-- [x] projects API
-- [x] path guard + tests (`..`, absolute paths, symlinks out of root)
-- [x] tree API
-- [x] file read/write with ETag / If-Match
-
-## M2
-- [x] watch API + SSE `/events` with polling loop; stops when no clients
-- [x] static serving for the PWA: manifest MIME, no-cache shell, immutable `assets/`, 404 for missing assets
-
-## M3
-- [x] git status parser + tests (incl. unborn branch, renames, conflicts, subdirectory projects)
-- [x] stage, unstage, discard, commit, diff
-- [x] pull, push
-
-## M4
-- [x] branches: list, create (+switch), checkout (git's refusal message passed through; names validated)
-- [x] commit log for the graph: `git log --date-order` (a commit never precedes a child, which the lane layout
-  needs), decorations from `for-each-ref` (not `%D`, which cannot tell a local `origin/x` from a remote), stash
-  commits kept out of the log and returned separately with their base commit
-- [x] remote branches (list, fetch --prune, checkout as tracking branch) and stash (push, list, apply, pop, drop).
-  Stash actions carry the stash's commit id and are refused if the list shifted, so a stale screen can never
-  act on the wrong stash. `stash --include-untracked` needs git's own pathspec magic, so it runs without
+- Static serving for the PWA: manifest MIME type, no-cache shell, immutable `assets/`, 404 for missing assets.
+- Commit log for the graph: `git log --date-order` (a commit never precedes a child, which the lane layout needs),
+  decorations from `for-each-ref` (not `%D`, which cannot tell a local `origin/x` from a remote), stash commits kept
+  out of the log and returned separately with their base commit.
+- Stash actions carry the stash's commit id and are refused if the list shifted, so a stale screen can never act on
+  the wrong stash. `stash --include-untracked` needs git's own pathspec magic, so it runs without
   `GIT_LITERAL_PATHSPECS`. The poller also hashes the stash count and all branch tips, so outside `git stash`,
   `git fetch` and `git branch` reach the panels.
-- [ ] move Vite `outDir` to `internal/ui/dist` to drop the copy step
 
-## M5
-- [x] local git config: `GET`/`PUT /api/p/{id}/git/config` with the same allowlist and validation as global config; an empty value removes the local override
+## Open
+- [ ] move Vite `outDir` to `internal/ui/dist` to drop the copy step
 - [ ] remotes API (list, add, change URL, remove)

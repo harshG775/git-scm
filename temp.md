@@ -2,7 +2,7 @@
 
 **Audience:** Claude Code, working in the git-scm repo (Go server in `server/`, React SPA in `web/`, runs inside Termux on Android).
 **Suggested location:** `docs/workspace-tabs-plan.md` (a `PLAN.md` already exists at the repo root, so this file is named differently).
-**Status:** plan only. Nothing in this document has been implemented yet.
+**Status:** the audit is done ([docs/workspace-audit.md](docs/workspace-audit.md)). Phases 1 to 7 are open.
 
 ---
 
@@ -18,7 +18,7 @@ The layout UX is already built: primary sidebar (Files / Changes / Branches), ta
 
 ## 2. What already exists
 
-Taken from screenshots and commit history. **Verify all of it in code during Phase 0.**
+Taken from screenshots and commit history. Where [the audit](docs/workspace-audit.md) differs, the audit is right.
 
 - The URL stays `/projects/<id>` (for example `/projects/92f72e35`) no matter which tab is active. Tab state is not reflected in the URL.
 - Tab strip shows `Git Graph`, `PLAN.md` (lock icon), `Makefile` (italic, lock icon), and an overflow `...` menu. Italic is assumed to mean "preview tab". The lock's exact meaning is unknown (assumed read-only).
@@ -29,13 +29,12 @@ Taken from screenshots and commit history. **Verify all of it in code during Pha
 
 ## 3. Ground rules for the implementing agent
 
-1. **Phase 0 first.** Read the code, write findings, change nothing.
-2. **One phase per commit** (or small PR), using the conventional style already in the history: `feat:`, `fix:`, `test:`, `docs:`.
-3. **Adapt the state layer to existing components, not the reverse.** Keep current styling and structure. If something in a phase already exists and works, keep it and note that in the commit message.
-4. **Prefer existing dependencies.** This plan assumes React Router and Zustand. If the repo uses something else, adapt. Do not add a second library for the same job.
-5. **Every phase ends with** typecheck, lint, and tests passing, plus the phase's manual checks at a narrow (about 380px) and a wide viewport.
-6. **Termux constraints:** arm64 Android, build via the repo's `Makefile`, no CGO unless already used, no new runtime services, nothing that needs root.
-7. **Never write app state into the repo working tree.** It would show up in the user's own Uncommitted Changes list.
+1. **One phase per commit** (or small PR), using the conventional style already in the history: `feat:`, `fix:`, `test:`, `docs:`.
+2. **Adapt the state layer to existing components, not the reverse.** Keep current styling and structure. If something in a phase already exists and works, keep it and note that in the commit message.
+3. **Prefer existing dependencies.** This plan assumes React Router and Zustand. If the repo uses something else, adapt. Do not add a second library for the same job.
+4. **Every phase ends with** typecheck, lint, and tests passing, plus the phase's manual checks at a narrow (about 380px) and a wide viewport.
+5. **Termux constraints:** arm64 Android, build via the repo's `Makefile`, no CGO unless already used, no new runtime services, nothing that needs root.
+6. **Never write app state into the repo working tree.** It would show up in the user's own Uncommitted Changes list.
 
 ## 4. Target architecture
 
@@ -75,7 +74,7 @@ interface Tab {
   title: string;
   preview: boolean;    // italic; replaced by the next preview open
   pinned: boolean;     // stays leftmost; skipped by "close all / others"
-  readOnly: boolean;   // drives the lock icon (confirm existing meaning in Phase 0)
+  readOnly: boolean;   // drives the lock icon
   dirty: boolean;
 }
 
@@ -137,7 +136,7 @@ DELETE /api/projects/{id}/workspace   204 (reset)
 ```
 
 - **Storage path:** under `config.DefaultDir()` (default `~/.git-scm`, or the configured `GIT_SCM_HOME`), in `workspaces/<id>.json`. This keeps workspace data with the app's existing device-local config.
-- **Validation:** `id` must match `^[A-Za-z0-9_-]{1,64}$` and must exist in the server's project registry (find how projects are registered in Phase 0). This prevents arbitrary file writes.
+- **Validation:** `id` must match `^[A-Za-z0-9_-]{1,64}$` and must exist in the server's project registry (the audit describes how projects are registered). This prevents arbitrary file writes.
 - **Atomic writes:** temp file in the same directory, `Sync()`, `Close()`, `os.Rename`. Android can kill Termux at any moment, so a half-written file must be impossible.
 - **Go version:** `r.PathValue` and method patterns need Go 1.22+. Check `go.mod`. If older, use whatever routing the repo already uses.
 - **Existing file endpoints** must resolve paths through a `safeJoin(root, rel)` helper: reject `..` and absolute paths, and run `filepath.EvalSymlinks` before the containment check. A missing file returns a clear 404.
@@ -145,19 +144,6 @@ DELETE /api/projects/{id}/workspace   204 (reset)
 - **Binding:** keep the listener on `127.0.0.1`. See out-of-scope notes before ever changing that.
 
 ## 8. Phases
-
-### Phase 0: Audit (no code changes)
-
-Find and document:
-
-- The `Workspace` component, tab bar, pane rendering, and anything registry-like.
-- Route definitions and router version; state library and version; whether `zod` or another schema lib is already present.
-- `go.mod` Go version; how projects and project IDs are registered; how static assets are served (embedded or from disk); existing file, git, and graph endpoints.
-- The helper from commit `b9a4e0a`.
-- What the lock icon and italic style actually mean in the code.
-
-**Deliverable:** `docs/workspace-audit.md` (one page): current tab data shape, where state lives, gaps against this plan, a file-by-file change list per phase, and any conflicts with this plan with a recommendation for each.
-**Done when:** the audit is committed and the conflicts are listed. **Stop and report before starting Phase 1.**
 
 ### Phase 1: Pure store and registry (no visible UI change)
 
@@ -257,10 +243,10 @@ Find and document:
 ## 11. Out of scope
 
 - Split editor groups.
-- Dirty-buffer drafts (IndexedDB). Only needed once an editable file pane exists.
+- Dirty-buffer drafts (IndexedDB). The file pane is now editable, so this can be reconsidered.
 - Real-time sync between devices.
 - Authentication. **Required before** the server is ever bound to anything other than `127.0.0.1`, because this API reads files and runs git.
 
 ## 12. Kickoff prompt to paste into Claude Code
 
-> Read `docs/workspace-tabs-plan.md` fully. Start with **Phase 0 only**: audit the repo, write `docs/workspace-audit.md`, and change no code. Then stop and summarise any conflicts between the plan and the existing code, and wait for my go-ahead. For each later phase: implement it, run typecheck, lint, and tests, list what I should check manually on my phone, and commit with a conventional message.
+> Read `temp.md` and `docs/workspace-audit.md` fully. Implement **Phase 1 only**: run typecheck, lint, and tests, list what I should check manually on my phone, commit with a conventional message, remove the finished phase from `temp.md`, then wait for my go-ahead.

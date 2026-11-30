@@ -15,12 +15,13 @@ React Router. The Go SPA fallback and path guard are already implemented.
 
 - [`web/src/routes/projects/$project_id.tsx`](../web/src/routes/projects/$project_id.tsx) owns the
   visible `tabs` and `activeId` in component-local `useState`. It starts with a pinned Git Graph
-  tab, opens read-only file previews, replaces the prior preview, and pins a preview when opened
-  again. The active editor pane is rendered; inactive editor tabs are not kept mounted.
+  tab, opens file and diff previews, replaces the prior preview, and pins a preview when opened
+  again or edited. The active editor pane is rendered; inactive editor tabs are not kept mounted.
 - [`web/src/routes/projects/-component/TabStrip.tsx`](../web/src/routes/projects/-component/TabStrip.tsx)
   already implements preview italics, pinning, a read-only lock icon, close actions, and scrolling
   the active tab into view. Closing the active tab selects a neighbor, not the MRU tab. The
-  terminal tab renderer is a mock and has no current opening flow. The file viewer is read-only.
+  terminal tab renderer is a mock and has no current opening flow. Files open in a CodeMirror editor;
+  diffs are read-only.
 - [`web/src/stores/workspace.ts`](../web/src/stores/workspace.ts) is a separate Zustand store
   persisted to browser `localStorage`. Its model supports file, diff, and graph tabs plus sidebar
   and Explorer state. It is not the source of truth for the visible editor tabs; the project route
@@ -55,7 +56,6 @@ React Router. The Go SPA fallback and path guard are already implemented.
 
 | Phase | Existing coverage | What remains / adjustment |
 |---|---|---|
-| 0 — Audit | Completed here. | Treat the current visible tabs and Zustand tabs as separate systems; several plan assumptions were stale. |
 | 1 — Store and registry | Zustand, tab behavior, and store tests already exist. | Consolidate the two tab models into one project-scoped store; add the registry and resource/path helpers. Extend current tests rather than introducing another state library. |
 | 2 — Wire UI | Layout, file/graph panes, preview/pin/close UX exist. | Make the unified store authoritative and preserve the current UI. Decide whether project settings becomes an editor tab; keep global app settings separate unless there is a specific UX reason to move it. |
 | 3 — URL sync | No tab URL sync or deep-link routes exist. | Implement with TanStack Router and generated file routes. Go's SPA fallback is already done. Preserve the project layout across child editor routes. |

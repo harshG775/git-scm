@@ -16,6 +16,8 @@ export interface Tab {
     staged?: boolean;
     /** Unsaved editor text; undefined means the tab is clean. */
     buffer?: string;
+    /** ETag of the disk version `buffer` was edited from; a save is only accepted against it. */
+    baseEtag?: string;
     /** The file changed on disk while `buffer` holds unsaved edits: the user must pick a side. */
     changedOnDisk?: boolean;
 }
@@ -50,8 +52,13 @@ interface WorkspaceState {
     openGraph: () => void;
     /** Closes a tab and returns the tab that should be active afterwards (null if none are left). */
     closeTab: (id: string, activeId: string | null) => Tab | null;
-    /** Setting `undefined` makes the tab clean, which also clears any changed-on-disk flag. */
-    setBuffer: (path: string, buffer: string | undefined) => void;
+    /**
+     * Setting `undefined` makes the tab clean, which also clears any changed-on-disk flag. `etag` is
+     * the version being edited; it is recorded when the tab becomes dirty and kept until it is clean.
+     */
+    setBuffer: (path: string, buffer: string | undefined, etag?: string) => void;
+    /** Moves unsaved edits onto a newer disk version (after a save, or "keep mine") and unflags. */
+    rebase: (path: string, etag: string) => void;
     markChanged: (path: string, changed: boolean) => void;
     toggleDir: (path: string) => void;
     collapseAll: () => void;
@@ -63,6 +70,10 @@ interface WorkspaceState {
 }
 
 const isFileTab = (t: Tab, path: string) => t.kind === "file" && t.path === path;
+
+export const fileTab = (path: string): Tab | undefined => useWorkspace.getState().tabs.find((t) => isFileTab(t, path));
+
+export const hasUnsaved = () => useWorkspace.getState().tabs.some((t) => t.buffer !== undefined);
 
 export const useWorkspace = create<WorkspaceState>()(
     persist(
@@ -111,13 +122,18 @@ export const useWorkspace = create<WorkspaceState>()(
                 return rest[idx] ?? rest[idx - 1] ?? null;
             },
 
-            setBuffer: (path, buffer) =>
+            setBuffer: (path, buffer, etag) =>
                 set((s) => ({
-                    tabs: s.tabs.map((t) =>
-                        isFileTab(t, path)
-                            ? { ...t, buffer, changedOnDisk: buffer === undefined ? false : t.changedOnDisk }
-                            : t,
-                    ),
+                    tabs: s.tabs.map((t) => {
+                        if (!isFileTab(t, path)) return t;
+                        if (buffer === undefined) return { ...t, buffer, baseEtag: undefined, changedOnDisk: false };
+                        return { ...t, buffer, baseEtag: t.baseEtag ?? etag };
+                    }),
+                })),
+
+            rebase: (path, baseEtag) =>
+                set((s) => ({
+                    tabs: s.tabs.map((t) => (isFileTab(t, path) ? { ...t, baseEtag, changedOnDisk: false } : t)),
                 })),
 
             markChanged: (path, changed) =>

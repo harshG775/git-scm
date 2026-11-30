@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useBlocker } from "@tanstack/react-router";
 import {
     ChevronsUpDown,
     FileDiff,
@@ -9,22 +9,24 @@ import {
     PanelLeftClose,
     type LucideIcon,
 } from "lucide-react";
-import { Activity, startTransition, useEffect, useState } from "react";
+import { Activity, lazy, startTransition, Suspense, useEffect, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { ErrorBoundary } from "#/components/error-boundary";
 import { NotificationCenter } from "#/components/NotificationCenter";
 import { Button } from "#/components/ui/button";
+import { NativeDialog } from "#/components/ui/native-dialog";
 import { Skeleton } from "#/components/ui/skeleton";
 import { GraphView } from "#/components/shell/GraphView";
 import { PanelResizer } from "#/components/shell/PanelResizer";
 import { usePanelSnap } from "#/contexts/PanelSnapContext";
 import { useLiveUpdates } from "#/lib/live";
 import { gitBranchesOptions, gitStatusOptions, projectsOptions } from "#/lib/queries";
-import { useWorkspace } from "#/stores/workspace";
+import { diffId, hasUnsaved, useWorkspace, type Tab } from "#/stores/workspace";
 import { cn } from "#/lib/utils";
 import { BranchesTab } from "./-component/tabs/BranchesTab";
 import { ChangesTab } from "./-component/tabs/ChangesTab";
 import { FilesTab } from "./-component/tabs/FilesTab";
-import { FileViewer } from "./-component/FileViewer";
+import { EditorSkeleton } from "./-component/editor-parts";
 import { RepoMenu } from "./-component/RepoMenu";
 import { SyncStatusButton, useSyncStatus } from "./-component/sync";
 import { TabStrip, type EditorTab } from "./-component/TabStrip";
@@ -32,6 +34,14 @@ import { TabStrip, type EditorTab } from "./-component/TabStrip";
 export const Route = createFileRoute("/projects/$project_id")({
     component: RouteComponent,
 });
+
+// CodeMirror is only downloaded once a file or a diff is opened
+const FileEditor = lazy(() => import("./-component/FileEditor"));
+const DiffViewer = lazy(() => import("./-component/DiffViewer"));
+
+/** Leaving the page drops the tabs, and unsaved edits with them. Module-level, so the blocker is stable. */
+const leavesUnsaved = ({ current, next }: { current: { pathname: string }; next: { pathname: string } }) =>
+    hasUnsaved() && current.pathname !== next.pathname;
 
 type NavTab = "files" | "changes" | "branches";
 
@@ -196,7 +206,25 @@ function Workspace({ project_id }: { project_id: string }) {
     const [active, setActive] = useState<NavTab>("files");
     // tabs stay mounted so their state survives switching; the inactive ones are hidden
     const mode = (tab: NavTab) => (tab === active ? "visible" : "hidden");
-    const [tabs, setTabs] = useState<EditorTab[]>([GRAPH_TAB]);
+    const [openTabs, setTabs] = useState<EditorTab[]>([GRAPH_TAB]);
+    const unsavedPaths = useWorkspace(
+        useShallow((s) => s.tabs.filter((t) => t.buffer !== undefined).map((t) => t.path)),
+    );
+    const tabs = openTabs.map((t) => ({
+        ...t,
+        dirty: (t.kind ?? "file") === "file" && t.path !== undefined && unsavedPaths.includes(t.path),
+    }));
+    // as in VS Code, the first edit keeps a preview tab, so the next tap cannot replace unsaved work
+    useEffect(() => {
+        setTabs((current) =>
+            current.map((t) =>
+                t.preview && (t.kind ?? "file") === "file" && t.path && unsavedPaths.includes(t.path)
+                    ? { ...t, preview: false }
+                    : t,
+            ),
+        );
+    }, [unsavedPaths]);
+    const leaving = useBlocker({ shouldBlockFn: leavesUnsaved, enableBeforeUnload: hasUnsaved, withResolver: true });
     const [activeId, setActiveId] = useState<string | null>(GRAPH_TAB.id);
     const activeTab = tabs.find((t) => t.id === activeId);
     useEffect(() => snapTo("editor"), [snapTo]);
@@ -224,39 +252,55 @@ function Workspace({ project_id }: { project_id: string }) {
     const openGraph = () => openTab(GRAPH_TAB);
     // VS Code preview tabs: a tap opens an italic preview that the next tap replaces; a double-tap
     // (or opening an already-open preview again with `pin`) keeps it.
-    const openFile = (path: string, pin = false) => {
-        const id = `file:${path}`;
+    const openPreview = (tab: EditorTab, pin: boolean) => {
         snapTo("editor");
         requestAnimationFrame(() =>
             startTransition(() => {
                 setTabs((current) => {
-                    const existing = current.find((t) => t.id === id);
-                    if (existing) {
-                        return pin && existing.preview
-                            ? current.map((t) => (t.id === id ? { ...t, preview: false } : t))
-                            : current;
+                    if (current.some((t) => t.id === tab.id)) {
+                        return current.map((t) =>
+                            t.id === tab.id ? { ...t, ...tab, preview: pin ? false : t.preview } : t,
+                        );
                     }
-                    const tab: EditorTab = {
-                        id,
-                        name: path.slice(path.lastIndexOf("/") + 1),
-                        path,
-                        readOnly: true,
-                        preview: !pin,
-                    };
+                    const added = { ...tab, preview: !pin };
                     const replace = pin ? -1 : current.findIndex((t) => t.preview && t.path);
-                    return replace === -1 ? [...current, tab] : current.map((t, i) => (i === replace ? tab : t));
+                    return replace === -1 ? [...current, added] : current.map((t, i) => (i === replace ? added : t));
                 });
-                setActiveId(id);
+                setActiveId(tab.id);
             }),
         );
     };
+    const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+    const openFile = (path: string, pin = false) =>
+        openPreview({ id: `file:${path}`, name: baseName(path), path }, pin);
+    const openDiff = ({ path, origPath, staged }: { path: string; origPath?: string; staged: boolean }, pin = false) =>
+        openPreview(
+            {
+                id: diffId(path, staged),
+                kind: "diff",
+                name: baseName(path),
+                suffix: staged ? "(Staged)" : "(Changes)",
+                path,
+                origPath,
+                staged,
+                readOnly: true,
+            },
+            pin,
+        );
 
-    // tell the live-update stream which files are open, so outside edits refresh them
+    // The store keeps each open file's unsaved text, and tells the live-update stream which files
+    // are on screen, so outside edits refresh them.
     useEffect(() => {
-        useWorkspace.setState({
-            tabs: tabs.flatMap((t) => (t.path ? [{ id: t.path, kind: "file" as const, path: t.path }] : [])),
-        });
-    }, [tabs]);
+        useWorkspace.setState((state) => ({
+            tabs: openTabs.flatMap((t): Tab[] => {
+                if (!t.path) return [];
+                const kind = t.kind === "diff" ? "diff" : "file";
+                const id = kind === "diff" ? diffId(t.path, t.staged === true) : t.path;
+                const existing = state.tabs.find((tab) => tab.id === id && tab.kind === kind);
+                return [existing ?? { id, kind, path: t.path, staged: t.staged }];
+            }),
+        }));
+    }, [openTabs]);
 
     return (
         <div
@@ -311,6 +355,7 @@ function Workspace({ project_id }: { project_id: string }) {
                                 projectId={project_id}
                                 activePath={activeTab?.path}
                                 onOpenFile={openFile}
+                                onOpenDiff={openDiff}
                                 onOpenGraph={openGraph}
                             />
                         </Activity>
@@ -385,7 +430,13 @@ function Workspace({ project_id }: { project_id: string }) {
                     </Button>
                     <TabStrip tabs={tabs} setTabs={setTabs} activeId={activeId} setActiveId={setActiveId} />
                 </div>
-                <section className="min-h-0 flex-1 overflow-auto p-3 text-sm">
+                <section
+                    className={cn(
+                        "min-h-0 flex-1 text-sm",
+                        // editors and diffs fill the panel and scroll themselves
+                        activeTab?.path ? "flex flex-col overflow-hidden" : "overflow-auto p-3",
+                    )}
+                >
                     <ErrorBoundary resetKeys={[project_id, activeId]} title="This tab failed to load">
                         {activeTab?.kind === "graph" ? (
                             <GraphView projectId={project_id} />
@@ -405,13 +456,42 @@ function Workspace({ project_id }: { project_id: string }) {
                                 </div>
                             </div>
                         ) : activeTab?.path ? (
-                            <FileViewer projectId={project_id} path={activeTab.path} />
+                            <Suspense fallback={<EditorSkeleton label={`Loading ${activeTab.path}`} />}>
+                                {activeTab.kind === "diff" ? (
+                                    <DiffViewer
+                                        key={activeTab.id}
+                                        projectId={project_id}
+                                        path={activeTab.path}
+                                        staged={activeTab.staged === true}
+                                        origPath={activeTab.origPath}
+                                        onOpenFile={() => openFile(activeTab.path!, true)}
+                                    />
+                                ) : (
+                                    <FileEditor key={activeTab.id} projectId={project_id} path={activeTab.path} />
+                                )}
+                            </Suspense>
                         ) : (
                             "No file open"
                         )}
                     </ErrorBoundary>
                 </section>
             </section>
+            <NativeDialog
+                open={leaving.status === "blocked"}
+                // closing the dialog any way but "Discard" stays; after "Discard" this is already settled
+                onOpenChange={(open) => !open && leaving.reset?.()}
+                title="Leave with unsaved changes?"
+                description={`Your edits to ${unsavedPaths.join(", ")} will be lost.`}
+            >
+                <div className="flex justify-end gap-2 px-5 py-4">
+                    <Button type="button" variant="outline" onClick={() => leaving.reset?.()}>
+                        Stay
+                    </Button>
+                    <Button type="button" variant="destructive" onClick={() => leaving.proceed?.()}>
+                        Discard and leave
+                    </Button>
+                </div>
+            </NativeDialog>
         </div>
     );
 }

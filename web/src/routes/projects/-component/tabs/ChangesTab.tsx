@@ -37,7 +37,7 @@ import { Section, SectionCard } from "./Section";
 import { TabHeader, TooltipIconButton } from "./TabHeader";
 
 type ChangesView = "list" | "tree";
-type ChangeFile = { path: string; status: string; added?: number; removed?: number };
+type ChangeFile = { path: string; origPath?: string; status: string; added?: number; removed?: number };
 
 const COMMIT_TYPES = ["feat", "fix", "docs", "refactor", "test", "chore"];
 const TYPE_PREFIX = /^(feat|fix|docs|refactor|test|chore)(\([^)]*\))?:\s*/;
@@ -70,8 +70,9 @@ const PULL_MODES: { value: PullMode; label: string; loading: string; success: st
 ];
 
 const toFiles = (changes: GitChange[], counts?: Record<string, GitLines>): ChangeFile[] =>
-    changes.map(({ path, status }) => ({
+    changes.map(({ path, origPath, status }) => ({
         path,
+        origPath,
         status,
         added: counts?.[path]?.added,
         removed: counts?.[path]?.removed,
@@ -87,12 +88,14 @@ export function ChangesTab({
     projectId,
     activePath,
     onOpenFile,
+    onOpenDiff,
     onOpenGraph,
 }: {
     projectId: string;
     /** path of the file shown in the editor, highlighted in the lists */
     activePath?: string;
     onOpenFile: (path: string, pin?: boolean) => void;
+    onOpenDiff: (change: { path: string; origPath?: string; staged: boolean }, pin?: boolean) => void;
     onOpenGraph: () => void;
 }) {
     const status = useQuery(gitStatusOptions(projectId));
@@ -283,6 +286,12 @@ export function ChangesTab({
     const changed = toFiles([...status.data.conflicts, ...status.data.changes], numstat?.changes);
     const stashes = stashList?.stashes ?? [];
 
+    // a conflicted file has no two sides to compare: it opens in the editor, to be resolved
+    const openChange = (file: ChangeFile, staged: boolean, pin?: boolean) => {
+        if (file.status === "!") onOpenFile(file.path, pin);
+        else onOpenDiff({ path: file.path, origPath: file.origPath, staged }, pin);
+    };
+
     const stage = (paths: string[]) => run(() => api.gitStage(projectId, paths));
     const unstage = (paths: string[]) => run(() => api.gitUnstage(projectId, paths));
     const confirmDiscard = () => {
@@ -342,6 +351,7 @@ export function ChangesTab({
     const sections = [
         {
             title: "Staged Changes",
+            staged: true,
             files: staged,
             rowActions: (paths: string[]) => (
                 <RowButton label="Unstage" icon={Minus} disabled={busy} onClick={() => unstage(paths)} />
@@ -358,6 +368,7 @@ export function ChangesTab({
         },
         {
             title: "Changes",
+            staged: false,
             files: changed,
             rowActions: (paths: string[]) => (
                 <>
@@ -479,7 +490,7 @@ export function ChangesTab({
                 </form>
             </section>
 
-            {sections.map(({ title, files, rowActions, headerActions }) => (
+            {sections.map(({ title, staged: isStaged, files, rowActions, headerActions }) => (
                 <Section key={title} title={title} count={files.length} actions={files.length > 0 && headerActions}>
                     {files.length === 0 ? (
                         title === "Staged Changes" ? (
@@ -514,9 +525,8 @@ export function ChangesTab({
                                 showFolderCount
                                 strongNames
                                 selectedPath={activePath}
-                                // a deleted file has nothing to open
-                                onSelect={(entry) => entry.data?.status !== "D" && onOpenFile(entry.path)}
-                                onOpen={(entry) => entry.data?.status !== "D" && onOpenFile(entry.path, true)}
+                                onSelect={(entry) => entry.data && openChange(entry.data, isStaged)}
+                                onOpen={(entry) => entry.data && openChange(entry.data, isStaged, true)}
                                 renderMeta={({ entry }) => entry?.data && <ChangeMeta file={entry.data} />}
                                 renderActions={(node) => rowActions(nodePaths(node))}
                             />

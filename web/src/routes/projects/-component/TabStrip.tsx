@@ -1,7 +1,8 @@
-import { Ellipsis, FileCode, FileText, GitGraph, Lock, Pin, SquareTerminal, X } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { Ellipsis, FileCode, FileDiff, FileText, GitGraph, Lock, Pin, SquareTerminal, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { cn } from "#/lib/utils";
-import { buttonVariants } from "#/components/ui/button";
+import { Button, buttonVariants } from "#/components/ui/button";
+import { NativeDialog } from "#/components/ui/native-dialog";
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -27,7 +28,11 @@ export interface EditorTab {
     /** Project-relative path of a real file; tabs without one are mock content. */
     path?: string;
     /** Defaults to a file. A terminal tab has no git status and shows a shell instead of code. */
-    kind?: "file" | "terminal" | "graph";
+    kind?: "file" | "diff" | "terminal" | "graph";
+    /** Diff tabs only: HEAD against the index, rather than the index against the working file. */
+    staged?: boolean;
+    /** A staged rename's diff: the path it came from. */
+    origPath?: string;
 }
 
 const GIT_COLOR: Record<GitLetter, string> = {
@@ -38,13 +43,15 @@ const GIT_COLOR: Record<GitLetter, string> = {
 };
 
 const tabIcon = (tab: EditorTab) =>
-    tab.kind === "graph"
-        ? GitGraph
-        : tab.kind === "terminal"
-          ? SquareTerminal
-          : /\.(tsx?|jsx?|css|json|go)$/.test(tab.name)
-            ? FileCode
-            : FileText;
+    tab.kind === "diff"
+        ? FileDiff
+        : tab.kind === "graph"
+          ? GitGraph
+          : tab.kind === "terminal"
+            ? SquareTerminal
+            : /\.(tsx?|jsx?|css|json|go)$/.test(tab.name)
+              ? FileCode
+              : FileText;
 
 export function TabStrip({
     tabs,
@@ -73,9 +80,20 @@ export function TabStrip({
         else if (tabBox.right > barBox.right) bar.scrollLeft += tabBox.right - barBox.right;
     }, [activeId, tabs.length]);
 
-    /** Closes `ids`; pinned tabs are skipped unless `force`. The active tab falls to its neighbour. */
-    const close = (ids: string[], force = false) => {
+    // tabs waiting for the user to confirm that their unsaved edits can be thrown away
+    const [discarding, setDiscarding] = useState<string[] | null>(null);
+    const unsaved = tabs.filter((t) => t.dirty && discarding?.includes(t.id));
+
+    /**
+     * Closes `ids`; pinned tabs are skipped unless `force`. The active tab falls to its neighbour.
+     * Asks first if that would lose unsaved edits.
+     */
+    const close = (ids: string[], force = false, discard = false) => {
         const gone = new Set(tabs.filter((t) => ids.includes(t.id) && (force || !t.pinned)).map((t) => t.id));
+        if (!discard && tabs.some((t) => t.dirty && gone.has(t.id))) {
+            setDiscarding([...gone]);
+            return;
+        }
         const next = tabs.filter((t) => !gone.has(t.id));
         if (activeId && gone.has(activeId)) {
             const at = tabs.findIndex((t) => t.id === activeId);
@@ -127,6 +145,9 @@ export function TabStrip({
                                 {tab.suffix && <span className="text-muted-foreground">{tab.suffix}</span>}
                                 {tab.git && <span className={cn("font-semibold", GIT_COLOR[tab.git])}>{tab.git}</span>}
                                 {tab.readOnly && <Lock aria-label="Read-only" className="size-3 shrink-0" />}
+                                {tab.dirty && tab.pinned && (
+                                    <span aria-label="Unsaved" className="size-2 shrink-0 rounded-full bg-current" />
+                                )}
                             </button>
                             {tab.pinned ? (
                                 <button
@@ -140,7 +161,7 @@ export function TabStrip({
                             ) : (
                                 <button
                                     type="button"
-                                    aria-label={`Close ${tab.name}`}
+                                    aria-label={`Close ${tab.name}${tab.dirty ? " (unsaved)" : ""}`}
                                     onClick={() => close([tab.id])}
                                     className="flex size-8 items-center justify-center rounded-md active:bg-sidebar-accent [&_svg]:size-3.5"
                                 >
@@ -151,6 +172,29 @@ export function TabStrip({
                     );
                 })}
             </div>
+
+            <NativeDialog
+                open={discarding !== null}
+                onOpenChange={(open) => !open && setDiscarding(null)}
+                title="Discard unsaved changes?"
+                description={`Your edits to ${unsaved.map((t) => t.name).join(", ")} will be lost.`}
+            >
+                <div className="flex justify-end gap-2 px-5 py-4 font-sans">
+                    <Button type="button" variant="outline" onClick={() => setDiscarding(null)}>
+                        Cancel
+                    </Button>
+                    <Button
+                        type="button"
+                        variant="destructive"
+                        onClick={() => {
+                            if (discarding) close(discarding, true, true);
+                            setDiscarding(null);
+                        }}
+                    >
+                        Discard
+                    </Button>
+                </div>
+            </NativeDialog>
 
             <DropdownMenu>
                 <DropdownMenuTrigger

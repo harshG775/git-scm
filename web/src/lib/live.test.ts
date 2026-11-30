@@ -69,6 +69,41 @@ test("clean tab whose file was deleted is invalidated so the error shows", async
     expect(qc.getQueryState(fileKey(P, path))?.isInvalidated).toBe(true);
 });
 
+test("an unreachable server does not flag a dirty tab", async () => {
+    useWorkspace.getState().setBuffer(path, "my edits");
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => Promise.reject(new TypeError("offline"))),
+    );
+    await checkFile(qc, P, path);
+    expect(tab()?.changedOnDisk).toBeFalsy();
+});
+
+test("typing while the check is in flight is not overwritten", async () => {
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => {
+            useWorkspace.getState().setBuffer(path, "typed meanwhile", '"e1"');
+            return new Response("v2", { headers: { ETag: '"e2"' } });
+        }),
+    );
+    await checkFile(qc, P, path);
+    expect(tab()?.changedOnDisk).toBe(true);
+    expect(cache()?.etag).toBe('"e1"');
+});
+
+test("an answer that is older than a save made meanwhile is ignored", async () => {
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => {
+            qc.setQueryData<FileContent>(fileKey(P, path), { text: "saved", etag: '"e3"' });
+            return new Response("v1", { headers: { ETag: '"e1"' } });
+        }),
+    );
+    await checkFile(qc, P, path);
+    expect(cache()).toEqual({ text: "saved", etag: '"e3"' });
+});
+
 test("a file that was never loaded is skipped without a request", async () => {
     qc.clear();
     serverHas("v2", '"e2"');

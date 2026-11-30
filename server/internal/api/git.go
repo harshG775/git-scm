@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,6 +27,7 @@ const (
 func (a *API) registerGit(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/p/{id}/git/status", a.gitStatus)
 	mux.HandleFunc("GET /api/p/{id}/git/diff", a.gitDiff)
+	mux.HandleFunc("GET /api/p/{id}/git/versions", a.gitVersions)
 	mux.HandleFunc("POST /api/p/{id}/git/stage", a.gitPaths((git.Repo).Stage))
 	mux.HandleFunc("POST /api/p/{id}/git/unstage", a.gitPaths((git.Repo).Unstage))
 	mux.HandleFunc("POST /api/p/{id}/git/discard", a.gitPaths((git.Repo).Discard))
@@ -118,6 +121,63 @@ func (a *API) gitDiff(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	io.WriteString(w, diff)
+}
+
+// gitVersions returns both sides of one file's diff: ?path= &staged=1 &from= (a rename's old path).
+func (a *API) gitVersions(w http.ResponseWriter, r *http.Request) {
+	proj, repo, ok := a.repo(w, r)
+	if !ok {
+		return
+	}
+	query := r.URL.Query()
+	rel, err := entryPath(proj.Path, query.Get("path"))
+	if err != nil {
+		failPath(w, err)
+		return
+	}
+	var from string
+	if raw := query.Get("from"); raw != "" {
+		if from, err = entryPath(proj.Path, raw); err != nil {
+			failPath(w, err)
+			return
+		}
+	}
+	if rel == "" {
+		fail(w, http.StatusBadRequest, "path required")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), gitTimeout)
+	defer cancel()
+	versions, err := repo.Versions(ctx, rel, from, query.Get("staged") == "1")
+	switch {
+	case errors.Is(err, git.ErrBinary):
+		fail(w, http.StatusUnsupportedMediaType, err.Error())
+	case errors.Is(err, git.ErrTooLarge):
+		fail(w, http.StatusRequestEntityTooLarge, err.Error())
+	case err != nil:
+		failGit(w, err)
+	default:
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, versions)
+	}
+}
+
+// entryPath validates a path inside the project like pathguard.Resolve, but does not follow a symlink
+// in the last element: git tracks the link itself. It returns "" for the project root.
+func entryPath(root, raw string) (string, error) {
+	if raw == "" {
+		return "", nil
+	}
+	clean := path.Clean(raw)
+	base := path.Base(clean)
+	if base == "." || base == ".." {
+		return "", pathguard.ErrOutside
+	}
+	dir, err := pathguard.Resolve(root, path.Dir(clean))
+	if err != nil {
+		return "", err
+	}
+	return pathguard.Rel(root, filepath.Join(dir, base)), nil
 }
 
 // gitLog returns commit history with topology for the graph: ?scope=current|local|all &limit=100.

@@ -76,6 +76,13 @@ export const gitDiffOptions = (projectId: string, path: string, staged: boolean)
         retry: (count, err) => !(err instanceof ApiError && err.status < 500) && count < 1,
     });
 
+export const gitVersionsOptions = (projectId: string, path: string, staged: boolean, from?: string) =>
+    queryOptions({
+        queryKey: ["git", projectId, "versions", path, staged, from ?? ""],
+        queryFn: () => api.gitVersions(projectId, path, staged, from),
+        retry: (count, err) => !(err instanceof ApiError && err.status < 500) && count < 1,
+    });
+
 export const fileKey = (projectId: string, path: string) => ["file", projectId, path] as const;
 
 export const fileOptions = (projectId: string, path: string) =>
@@ -83,7 +90,7 @@ export const fileOptions = (projectId: string, path: string) =>
         queryKey: fileKey(projectId, path),
         queryFn: () => api.getFile(projectId, path),
         // Never refetch behind the user's back: the ETag here is what a save is checked against.
-        // Live updates (M2) will invalidate explicitly.
+        // Live updates re-check it explicitly (see checkFile).
         staleTime: Infinity,
         // 4xx (binary, too large, missing) won't fix themselves.
         retry: (count, err) => !(err instanceof ApiError && err.status < 500) && count < 1,

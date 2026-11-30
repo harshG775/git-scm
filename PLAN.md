@@ -24,6 +24,7 @@ UX modeled on VS Code (Welcome tab, Explorer, file tabs, built-in SCM view).
 | PUT | `/api/p/{id}/file?path=` | needs `If-Match`; 412 if changed on disk |
 | GET | `/api/p/{id}/git/status` | branch, ahead/behind, staged, changes, untracked |
 | GET | `/api/p/{id}/git/diff?path=&staged=` | |
+| GET | `/api/p/{id}/git/versions?path=&staged=&from=` | `{original, modified, deleted}` full text: HEAD vs index with `staged=1` (`from` is a rename's old path), else index vs working file; 415 binary, 413 over 1 MiB, 422 for conflicts |
 | POST | `/api/p/{id}/git/{stage,unstage,discard}` | `{paths}`; 204 |
 | GET | `/api/p/{id}/git/log?scope=current\|local\|all&limit=` | commits newest first, each before its parents, with `parents[]`, `refs[]`; `current` follows HEAD, `local` includes all local branches, `all` also includes remote branches and tags; plus `uncommitted`, `stashes[]` (with `base`), `hasMore` |
 | GET | `/api/p/{id}/git/branches` | `{isRepo, head, detached, branches[]}`; current first, then most recent |
@@ -53,12 +54,8 @@ UX modeled on VS Code (Welcome tab, Explorer, file tabs, built-in SCM view).
 Errors: `{error}` JSON with a matching status code.
 
 ## Milestones
-- [x] Scaffolds
-- [x] M1: server core + web shell (projects, tree, files)
-- [x] M2: live updates + conflicts, PWA
-- [x] M3: Source Control
 - [ ] M4: polish
-- [ ] M5: Settings (below) — global config, repository overrides, and the repository sheet are done; remotes, prompts, and credentials remain
+- [ ] M5: Settings (below) — remotes, just-in-time prompts, and credentials remain
 
 ## Open
 - Terminal in scope? (Would need a WebSocket.)
@@ -76,11 +73,9 @@ so letting the API set arbitrary keys would be remote code execution. Allowed: `
 
 | Phase | Status | What | Where in the UI |
 | --- | --- | --- | --- |
-| 1 | Done | Global git config (identity, defaults) + app theme | Settings page, opened from a gear on the Welcome page |
-| 2 | Done | This repository: local overrides, with the inherited global value shown | Repository sheet → dedicated `/projects/{id}/settings` page |
 | 3 | Planned | Remotes: list, add, change URL, remove | Sheet, plus an "Add remote" button in the empty Remotes card |
 | 4 | Planned | Just-in-time prompts | Notice above the commit box when no identity is set; "Set identity" / "Add remote" actions on the failure toast |
-| 5 | Partial | Entry point inside a project: current repository, switch branch, change repository, repository settings | Repository name or branch in the sidebar header opens the Repository sheet; remotes and identity actions still to come |
+| 5 | Partial | Remotes and identity actions at the entry point inside a project | The Repository sheet, opened from the repository name or branch in the sidebar header |
 | 6 | Later | Credentials for HTTPS push (token) or showing the SSH public key | Later, needs its own design |
 
 API: `GET /api/git/config` returns `{path, values}` for the global file; `PUT /api/git/config` takes

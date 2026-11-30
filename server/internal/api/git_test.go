@@ -649,3 +649,27 @@ func TestRepoConfigOverHTTP(t *testing.T) {
 		t.Errorf("unset = %d", c)
 	}
 }
+
+func TestGitVersionsOverHTTP(t *testing.T) {
+	e := gitEnv(t)
+	os.WriteFile(filepath.Join(e.root, "src", "a.txt"), []byte("edited"), 0o644)
+
+	res := e.do("GET", e.p("/git/versions?path=src/a.txt"), "", nil)
+	var v git.Versions
+	json.NewDecoder(res.Body).Decode(&v)
+	if res.StatusCode != 200 || v.Modified != "edited" || v.Original == "" || v.Original == "edited" {
+		t.Fatalf("versions = %d %+v", res.StatusCode, v)
+	}
+
+	for query, want := range map[string]int{
+		"":                                   400,
+		"?path=../outside":                   403,
+		"?path=/etc/passwd":                  403,
+		"?path=src/../..":                    403,
+		"?path=src/a.txt&from=../x&staged=1": 403,
+	} {
+		if got := e.do("GET", e.p("/git/versions"+query), "", nil).StatusCode; got != want {
+			t.Errorf("%q = %d, want %d", query, got, want)
+		}
+	}
+}
