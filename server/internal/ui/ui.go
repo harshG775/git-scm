@@ -32,9 +32,10 @@ func Handler() http.Handler {
 			p = "index.html"
 		}
 		if _, err := fs.Stat(sub, p); err != nil {
-			// A missing file (stale hashed asset, favicon, ...) is a 404; only extensionless
-			// paths are client-side routes that the router should handle.
-			if path.Ext(p) != "" {
+			// A missing file (stale hashed asset, favicon, ...) is a 404. Client-side routes are
+			// the extensionless paths, and everything under projects/: a tab's URL ends in the
+			// name of the file it shows.
+			if path.Ext(p) != "" && !strings.HasPrefix(p, "projects/") {
 				http.NotFound(w, r)
 				return
 			}

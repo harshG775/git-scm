@@ -16,7 +16,6 @@ API shape: see [../PLAN.md](../PLAN.md).
 
 ## Open
 
-- [ ] Active file in the URL (see Phase 3 in [../temp.md](../temp.md))
 - [ ] Remember which Branches sections are open
 - [ ] Remotes, just-in-time identity/remote prompts, credentials
 - [ ] command palette button, search, offline shell

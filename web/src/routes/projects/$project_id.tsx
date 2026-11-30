@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute, useBlocker } from "@tanstack/react-router";
+import { createFileRoute, useBlocker, useRouter } from "@tanstack/react-router";
 import {
     ChevronsUpDown,
     FileDiff,
@@ -25,11 +25,12 @@ import { useWorkspace } from "#/stores/workspace";
 import { cn } from "#/lib/utils";
 import { useWs, WorkspaceProvider } from "#/workspace/context";
 import { diffInput, fileInput, graphInput, pathOf, settingsInput, type EditorInput } from "#/workspace/model";
+import { fromPath, isInProject } from "#/workspace/paths";
 import { getWorkspaceStore } from "#/workspace/store";
 import { BranchesTab } from "./-component/tabs/BranchesTab";
 import { ChangesTab } from "./-component/tabs/ChangesTab";
 import { FilesTab } from "./-component/tabs/FilesTab";
-import { EditorPanes } from "./-component/EditorPanes";
+import { RoutedEditor } from "./-component/RoutedEditor";
 import { RepoMenu } from "./-component/RepoMenu";
 import { SyncStatusButton, useSyncStatus } from "./-component/sync";
 import { TabStrip } from "./-component/TabStrip";
@@ -133,17 +134,27 @@ function useLeaveGuard(projectId: string) {
         [projectId],
     );
     const leavesUnsaved = useCallback(
-        ({ current, next }: { current: { pathname: string }; next: { pathname: string } }) =>
-            hasUnsaved() && current.pathname !== next.pathname,
-        [hasUnsaved],
+        // moving between tabs changes the URL but keeps the project, and its unsaved edits
+        ({ next }: { next: { pathname: string } }) => hasUnsaved() && !isInProject(projectId, next.pathname),
+        [hasUnsaved, projectId],
     );
     return useBlocker({ shouldBlockFn: leavesUnsaved, enableBeforeUnload: hasUnsaved, withResolver: true });
 }
 
-/** Remembers which of a phone's two panes is on screen, and goes back to it on the next visit. */
-function useRememberedPane() {
+/**
+ * Remembers which of a phone's two panes is on screen, and goes back to it on the next visit, unless
+ * the URL asks for a different tab than the one left active: then the workspace is shown.
+ */
+function useRememberedPane(projectId: string) {
     const { activePanel, snapTo } = usePanelSnap();
-    const [remembered] = useState(() => useLayout.getState().mobilePane);
+    const { history } = useRouter();
+    const [remembered] = useState(() => {
+        const asked = fromPath(projectId, history.location.pathname);
+        const isLink =
+            asked.kind === "unknown" ||
+            (asked.kind === "editor" && asked.input.resource !== getWorkspaceStore(projectId).getState().activeId);
+        return isLink ? "workspace" : useLayout.getState().mobilePane;
+    });
     useEffect(() => snapTo(remembered === "sidebar" ? "sidebar" : "editor"), [snapTo, remembered]);
     useEffect(
         () => useLayout.getState().update({ mobilePane: activePanel === "sidebar" ? "sidebar" : "workspace" }),
@@ -153,7 +164,7 @@ function useRememberedPane() {
 
 function Workspace({ project_id }: { project_id: string }) {
     const { containerRef, onScroll, snapTo } = usePanelSnap();
-    useRememberedPane();
+    useRememberedPane(project_id);
     // expanded dirs belong to one project; switching resets them. Live updates refresh the tree on outside edits.
     const enterProject = useWorkspace((s) => s.enterProject);
     useEffect(() => enterProject(project_id), [enterProject, project_id]);
@@ -340,7 +351,7 @@ function Workspace({ project_id }: { project_id: string }) {
                     </Button>
                     <TabStrip />
                 </div>
-                <EditorPanes projectId={project_id} />
+                <RoutedEditor projectId={project_id} />
             </section>
             <NativeDialog
                 open={leaving.status === "blocked"}

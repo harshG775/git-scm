@@ -21,7 +21,8 @@ API shape: see [../PLAN.md](../PLAN.md).
 - The Welcome folder browser is limited to the server user's home and, when present, `~/storage/shared`.
   Symlinks are browsable only when their targets remain inside those roots.
 - Flags: `--addr`, `--cert`, `--key`. Graceful shutdown.
-- Static serving for the PWA: manifest MIME type, no-cache shell, immutable `assets/`, 404 for missing assets.
+- Static serving for the PWA: manifest MIME type, no-cache shell, immutable `assets/`, 404 for missing assets. Tab
+  URLs under `/projects/` end in file names, so they always get the app.
 - Commit log for the graph: `git log --date-order` (a commit never precedes a child, which the lane layout needs),
   decorations from `for-each-ref` (not `%D`, which cannot tell a local `origin/x` from a remote), stash commits kept
   out of the log and returned separately with their base commit.

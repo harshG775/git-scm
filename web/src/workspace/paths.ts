@@ -7,6 +7,12 @@ export type Location =
 
 const projectPath = (projectId: string) => `/projects/${encodeURIComponent(projectId)}`;
 
+/** Whether a pathname is the project's page or one of its tabs. */
+export function isInProject(projectId: string, pathname: string) {
+    const base = projectPath(projectId);
+    return pathname === base || pathname.startsWith(`${base}/`);
+}
+
 /** Each segment is encoded on its own, so the slashes stay slashes. */
 const encodePath = (path: string) => path.split("/").map(encodeURIComponent).join("/");
 
@@ -56,7 +62,7 @@ export function fromPath(projectId: string, pathname: string): Location {
     const base = projectPath(projectId);
     const trimmed = pathname.replace(/\/$/, "");
     if (trimmed === base) return { kind: "bare" };
-    if (!trimmed.startsWith(`${base}/`)) return { kind: "unknown" };
+    if (!isInProject(projectId, trimmed)) return { kind: "unknown" };
     const resource = resourceOf(trimmed.slice(base.length + 1).split("/"));
     return resource ? { kind: "editor", input: editorInput(resource) } : { kind: "unknown" };
 }

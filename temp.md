@@ -2,7 +2,7 @@
 
 **Audience:** Claude Code, working in the git-scm repo (Go server in `server/`, React SPA in `web/`, runs inside Termux on Android).
 **Suggested location:** `docs/workspace-tabs-plan.md` (a `PLAN.md` already exists at the repo root, so this file is named differently).
-**Status:** the audit is done ([docs/workspace-audit.md](docs/workspace-audit.md)). The UI runs on the tab store, URL mapping helpers and editor registry in `web/src/workspace/`; tabs are saved in `localStorage`, and layout in `web/src/stores/layout.ts`. Phases 3 to 7 are open.
+**Status:** the audit is done ([docs/workspace-audit.md](docs/workspace-audit.md)). The UI runs on the tab store, URL mapping helpers and editor registry in `web/src/workspace/`; the active tab is in the URL; tabs are saved in `localStorage`, and layout in `web/src/stores/layout.ts`. Phases 4 to 7 are open.
 
 ---
 
@@ -148,16 +148,6 @@ DELETE /api/projects/{id}/workspace   204 (reset)
 
 ## 8. Phases
 
-### Phase 3: URL sync and Go SPA fallback
-
-- Go: fix the SPA fallback in `server/internal/ui/ui.go`. It returns 404 for any missing path with an extension, so refreshing `/projects/<id>/file/PLAN.md` fails in the built app. Paths under `/projects/` must serve `index.html`; missing assets must stay 404.
-- Pass `fromPath` the percent-encoded pathname; check whether the router's `location.pathname` is already decoded.
-- The repository menu already opens the settings tab. The old `/projects/<id>/settings` page still exists and is now reached only by URL; route that path to the tab.
-- The unsaved-edits guard in `projects/$project_id.tsx` blocks any change of pathname. Once tabs change the pathname, it must only block leaving the project.
-- `useRouteSync(projectId)` implementing the section 6 rules. It lives in an inner component that mounts only after hydration (in this phase hydration is synchronous, in Phase 4 it becomes async).
-
-**Done when:** all of these work with no render loop: deep link into a file, refresh on each tab type, bare project URL, unknown path, browser back and forward, and rapid tab switching leaves `history.length` unchanged.
-
 ### Phase 4: Server persistence
 
 - Go handlers from section 7, with `httptest` plus `t.TempDir()` tests: first-run 204, round trip, invalid id, oversize body, invalid JSON, and an atomic-write check.
@@ -167,6 +157,9 @@ DELETE /api/projects/{id}/workspace   204 (reset)
   - Flush pending writes on `visibilitychange` (hidden) and `pagehide` using `fetch(..., { keepalive: true })`. Mobile browsers do not reliably fire `beforeunload`.
   - **Never PUT before a successful GET has completed.** If the initial GET fails (server down), start empty in memory and do not overwrite the stored file until a GET succeeds.
 - Hydration gate: show a skeleton until `store.persist.hasHydrated()`; mount the route sync after that.
+  Two things read the stored tabs at once today and must wait too: `useRouteSync` (it connects on mount, in
+  `RoutedEditor.tsx`) and `useRememberedPane` (it reads `activeId` on the first render).
+- A project with nothing stored starts on a pinned Git Graph (`getWorkspaceStore`). Keep that when the server answers 204.
 - One-time migration: if a `localStorage` workspace key (`git-scm:tabs:<projectId>`) exists and the server has no file, import it, then delete the local key.
 
 **Done when:** restarting the Go server and reopening the browser restores the same tabs; opening the project from a second browser shows the same tabs; no partial JSON file is ever left behind.
@@ -234,4 +227,4 @@ DELETE /api/projects/{id}/workspace   204 (reset)
 
 ## 12. Kickoff prompt to paste into Claude Code
 
-> Read `temp.md` and `docs/workspace-audit.md` fully. Implement **Phase 3 only**: run typecheck, lint, and tests, list what I should check manually on my phone, commit with a conventional message, remove the finished phase from `temp.md`, then wait for my go-ahead.
+> Read `temp.md` and `docs/workspace-audit.md` fully. Implement **Phase 4 only**: run typecheck, lint, and tests, list what I should check manually on my phone, commit with a conventional message, remove the finished phase from `temp.md`, then wait for my go-ahead.

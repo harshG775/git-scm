@@ -7,13 +7,13 @@ architecture underneath them does not: the visible editor tabs are local React s
 separate persisted Zustand store holds another tab model. There is no editor registry, editor
 URL synchronization, or server-side workspace persistence.
 
-Since this audit, the UI moved to a single tab store, resource and URL helpers and an editor
+Since this audit, the active tab moved into the URL, and the UI moved to a single tab store, resource and URL helpers and an editor
 registry in [`web/src/workspace/`](../web/src/workspace/). The summary above and "Current
 implementation" below describe the code before that change.
 
 The plan is feasible, but should be updated to build on the current code rather than assume a
 single existing tab model. Keep the existing UI and use TanStack Router (already installed), not
-React Router. The path guard is already implemented; the Go SPA fallback needs a fix for file deep links.
+React Router. The path guard is already implemented.
 
 ## Current implementation
 
@@ -44,9 +44,9 @@ React Router. The path guard is already implemented; the Go SPA fallback needs a
   from the first eight hex characters of SHA-1 over the absolute project path. Project-scoped
   APIs use `/api/p/{id}/...`.
 - [`server/internal/ui/ui.go`](../server/internal/ui/ui.go) already embeds the SPA and serves
-  extensionless client routes via `index.html`. Any other missing path with an extension is a 404,
-  including `/projects/<id>/file/PLAN.md`, so Phase 3 must change this. API registration returns JSON
-  404s for unknown `/api/` paths.
+  `index.html` for client routes: extensionless paths, and everything under `/projects/`. Any other
+  missing path with an extension is a 404. API registration returns JSON 404s for unknown `/api/`
+  paths.
 - [`server/internal/pathguard/pathguard.go`](../server/internal/pathguard/pathguard.go) already
   provides `Resolve`, rejecting absolute paths, traversal, and symlinks escaping the project root.
   Reuse it instead of adding the plan's proposed `safeJoin`.
@@ -61,7 +61,6 @@ React Router. The path guard is already implemented; the Go SPA fallback needs a
 
 | Phase | Existing coverage | What remains / adjustment |
 |---|---|---|
-| 3 — URL sync | No tab URL sync or deep-link routes exist. | Implement with TanStack Router and generated file routes. Fix Go's SPA fallback for file paths with extensions. Preserve the project layout across child editor routes. |
 | 4 — Server persistence | Only browser `localStorage` persistence exists; visible editor tabs themselves are not restored. | Add the workspace API and async hydration. Store data under the existing `config.DefaultDir()` (default `~/.git-scm`, overridable by `GIT_SCM_HOME`) rather than `os.UserConfigDir()`, so it honors the app's configured data location. Prefer the existing `/api/p/{id}/...` convention. |
 | 5 — View state | No per-tab view-state persistence. | Implement after store/route identity is stable. |
 | 6 — Mobile polish | Mobile sliding layout and active-tab scrolling exist. | Add remaining behaviors only as needed. The tab close controls are `size-8` (32px), below the plan's 40px target; no mobile tab-switcher sheet or overlay Back handling was found. |

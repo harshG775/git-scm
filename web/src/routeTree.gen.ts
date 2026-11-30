@@ -12,7 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as ProjectsProject_idRouteImport } from './routes/projects/$project_id'
-import { Route as ProjectsProject_idSettingsRouteImport } from './routes/projects/$project_id_.settings'
+import { Route as ProjectsProject_idSplatRouteImport } from './routes/projects/$project_id.$'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -29,58 +29,49 @@ const ProjectsProject_idRoute = ProjectsProject_idRouteImport.update({
   path: '/projects/$project_id',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ProjectsProject_idSettingsRoute =
-  ProjectsProject_idSettingsRouteImport.update({
-    id: '/projects/$project_id_/settings',
-    path: '/projects/$project_id/settings',
-    getParentRoute: () => rootRouteImport,
-  } as any)
+const ProjectsProject_idSplatRoute = ProjectsProject_idSplatRouteImport.update({
+  id: '/$',
+  path: '/$',
+  getParentRoute: () => ProjectsProject_idRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/settings': typeof SettingsRoute
-  '/projects/$project_id': typeof ProjectsProject_idRoute
-  '/projects/$project_id/settings': typeof ProjectsProject_idSettingsRoute
+  '/projects/$project_id': typeof ProjectsProject_idRouteWithChildren
+  '/projects/$project_id/$': typeof ProjectsProject_idSplatRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/settings': typeof SettingsRoute
-  '/projects/$project_id': typeof ProjectsProject_idRoute
-  '/projects/$project_id/settings': typeof ProjectsProject_idSettingsRoute
+  '/projects/$project_id': typeof ProjectsProject_idRouteWithChildren
+  '/projects/$project_id/$': typeof ProjectsProject_idSplatRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/settings': typeof SettingsRoute
-  '/projects/$project_id': typeof ProjectsProject_idRoute
-  '/projects/$project_id_/settings': typeof ProjectsProject_idSettingsRoute
+  '/projects/$project_id': typeof ProjectsProject_idRouteWithChildren
+  '/projects/$project_id/$': typeof ProjectsProject_idSplatRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
-    | '/'
-    | '/settings'
-    | '/projects/$project_id'
-    | '/projects/$project_id/settings'
+    '/' | '/settings' | '/projects/$project_id' | '/projects/$project_id/$'
   fileRoutesByTo: FileRoutesByTo
-  to:
-    | '/'
-    | '/settings'
-    | '/projects/$project_id'
-    | '/projects/$project_id/settings'
+  to: '/' | '/settings' | '/projects/$project_id' | '/projects/$project_id/$'
   id:
     | '__root__'
     | '/'
     | '/settings'
     | '/projects/$project_id'
-    | '/projects/$project_id_/settings'
+    | '/projects/$project_id/$'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   SettingsRoute: typeof SettingsRoute
-  ProjectsProject_idRoute: typeof ProjectsProject_idRoute
-  ProjectsProject_idSettingsRoute: typeof ProjectsProject_idSettingsRoute
+  ProjectsProject_idRoute: typeof ProjectsProject_idRouteWithChildren
 }
 
 declare module '@tanstack/react-router' {
@@ -106,21 +97,31 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProjectsProject_idRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/projects/$project_id_/settings': {
-      id: '/projects/$project_id_/settings'
-      path: '/projects/$project_id/settings'
-      fullPath: '/projects/$project_id/settings'
-      preLoaderRoute: typeof ProjectsProject_idSettingsRouteImport
-      parentRoute: typeof rootRouteImport
+    '/projects/$project_id/$': {
+      id: '/projects/$project_id/$'
+      path: '/$'
+      fullPath: '/projects/$project_id/$'
+      preLoaderRoute: typeof ProjectsProject_idSplatRouteImport
+      parentRoute: typeof ProjectsProject_idRoute
     }
   }
 }
 
+interface ProjectsProject_idRouteChildren {
+  ProjectsProject_idSplatRoute: typeof ProjectsProject_idSplatRoute
+}
+
+const ProjectsProject_idRouteChildren: ProjectsProject_idRouteChildren = {
+  ProjectsProject_idSplatRoute: ProjectsProject_idSplatRoute,
+}
+
+const ProjectsProject_idRouteWithChildren =
+  ProjectsProject_idRoute._addFileChildren(ProjectsProject_idRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   SettingsRoute: SettingsRoute,
-  ProjectsProject_idRoute: ProjectsProject_idRoute,
-  ProjectsProject_idSettingsRoute: ProjectsProject_idSettingsRoute,
+  ProjectsProject_idRoute: ProjectsProject_idRouteWithChildren,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

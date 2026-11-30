@@ -7,7 +7,9 @@ export function getRouter() {
     const router = createTanStackRouter({
         routeTree,
         context: { queryClient },
-        scrollRestoration: true,
+        // Not inside a project: each tab switch rewrites the URL, and restoring scroll positions then
+        // would stop a phone's slide to the editor half-way. The workspace never scrolls the window.
+        scrollRestoration: ({ location }) => !location.pathname.startsWith("/projects/"),
         defaultPreload: "intent",
         defaultPreloadStaleTime: 0,
         defaultErrorComponent: ({ error, reset }) => (
