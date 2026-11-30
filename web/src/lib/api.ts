@@ -1,4 +1,4 @@
-// Typed client for the Go server. Shapes mirror the API table in ../PLAN.md.
+// Typed client for the Go server. Shapes mirror the API table in docs/ARCHITECTURE.md.
 
 export interface Project {
     id: string;

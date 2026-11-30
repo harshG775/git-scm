@@ -1,4 +1,4 @@
-// Package api implements the REST endpoints described in the root PLAN.md.
+// Package api implements the REST endpoints described in docs/ARCHITECTURE.md.
 package api
 
 import (

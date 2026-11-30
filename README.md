@@ -57,7 +57,7 @@ make build   # builds the web app, embeds it, writes bin/git-scm
 make run     # rebuild the frontend and run the server on :8080
 ```
 
-See [PLAN.md](PLAN.md) for the design.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and [docs/TODO.md](docs/TODO.md) for open work.
 
 ## Releasing
 
