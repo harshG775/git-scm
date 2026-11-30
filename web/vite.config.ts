@@ -99,7 +99,7 @@ const config = defineConfig({
                 // App shell only. The API and the /events stream must never be served from cache.
                 navigateFallback: "/index.html",
                 navigateFallbackDenylist: [/^\/api\//],
-                globPatterns: ["**/*.{js,css,html,png,webmanifest}", "**/inter-latin*.woff2"],
+                globPatterns: ["**/*.{js,css,html,png,svg,webmanifest}", "**/inter-latin*.woff2"],
             },
         }),
     ]),
