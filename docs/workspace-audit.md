@@ -7,9 +7,12 @@ architecture underneath them does not: the visible editor tabs are local React s
 separate persisted Zustand store holds another tab model. There is no editor registry, editor
 URL synchronization, or server-side workspace persistence.
 
+Since this audit, a new tab store, resource and URL helpers and an editor registry were added in
+[`web/src/workspace/`](../web/src/workspace/). The UI does not use them yet.
+
 The plan is feasible, but should be updated to build on the current code rather than assume a
 single existing tab model. Keep the existing UI and use TanStack Router (already installed), not
-React Router. The Go SPA fallback and path guard are already implemented.
+React Router. The path guard is already implemented; the Go SPA fallback needs a fix for file deep links.
 
 ## Current implementation
 
@@ -39,9 +42,10 @@ React Router. The Go SPA fallback and path guard are already implemented.
   [`server/internal/config/config.go`](../server/internal/config/config.go), with IDs derived
   from the first eight hex characters of SHA-1 over the absolute project path. Project-scoped
   APIs use `/api/p/{id}/...`.
-- [`server/internal/ui/ui.go`](../server/internal/ui/ui.go) already embeds the SPA, serves
-  extensionless client routes via `index.html`, and returns 404 for missing assets. API registration
-  returns JSON 404s for unknown `/api/` paths. Phase 3 does not need a new Go SPA fallback.
+- [`server/internal/ui/ui.go`](../server/internal/ui/ui.go) already embeds the SPA and serves
+  extensionless client routes via `index.html`. Any other missing path with an extension is a 404,
+  including `/projects/<id>/file/PLAN.md`, so Phase 3 must change this. API registration returns JSON
+  404s for unknown `/api/` paths.
 - [`server/internal/pathguard/pathguard.go`](../server/internal/pathguard/pathguard.go) already
   provides `Resolve`, rejecting absolute paths, traversal, and symlinks escaping the project root.
   Reuse it instead of adding the plan's proposed `safeJoin`.
@@ -56,9 +60,8 @@ React Router. The Go SPA fallback and path guard are already implemented.
 
 | Phase | Existing coverage | What remains / adjustment |
 |---|---|---|
-| 1 — Store and registry | Zustand, tab behavior, and store tests already exist. | Consolidate the two tab models into one project-scoped store; add the registry and resource/path helpers. Extend current tests rather than introducing another state library. |
 | 2 — Wire UI | Layout, file/graph panes, preview/pin/close UX exist. | Make the unified store authoritative and preserve the current UI. Decide whether project settings becomes an editor tab; keep global app settings separate unless there is a specific UX reason to move it. |
-| 3 — URL sync | No tab URL sync or deep-link routes exist. | Implement with TanStack Router and generated file routes. Go's SPA fallback is already done. Preserve the project layout across child editor routes. |
+| 3 — URL sync | No tab URL sync or deep-link routes exist. | Implement with TanStack Router and generated file routes. Fix Go's SPA fallback for file paths with extensions. Preserve the project layout across child editor routes. |
 | 4 — Server persistence | Only browser `localStorage` persistence exists; visible editor tabs themselves are not restored. | Add the workspace API and async hydration. Store data under the existing `config.DefaultDir()` (default `~/.git-scm`, overridable by `GIT_SCM_HOME`) rather than `os.UserConfigDir()`, so it honors the app's configured data location. Prefer the existing `/api/p/{id}/...` convention. |
 | 5 — View state | No per-tab view-state persistence. | Implement after store/route identity is stable. |
 | 6 — Mobile polish | Mobile sliding layout and active-tab scrolling exist. | Add remaining behaviors only as needed. The tab close controls are `size-8` (32px), below the plan's 40px target; no mobile tab-switcher sheet or overlay Back handling was found. |
@@ -81,7 +84,7 @@ React Router. The Go SPA fallback and path guard are already implemented.
 5. Do not persist `dirty: true` without the corresponding recoverable buffer. Dirty-buffer drafts
    are explicitly out of scope, so make dirty state transient or omit it from persisted tabs.
 6. Preserve current behavior already implemented: preview replacement, pinning, file/graph tabs,
-   existing visual layout, and server-side SPA fallback. The lock icon is explicitly driven by
+   existing visual layout, and the 404 for missing assets. The lock icon is explicitly driven by
    `readOnly`; italic styling is driven by `preview`.
 
 No code changes were made as part of this audit.

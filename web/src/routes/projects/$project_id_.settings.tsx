@@ -3,7 +3,7 @@ import { Link, createFileRoute } from "@tanstack/react-router";
 import { ChevronLeft } from "lucide-react";
 import { buttonVariants } from "#/components/ui/button";
 import { projectsOptions } from "#/lib/queries";
-import { GitConfigForm } from "../-settings/GitConfigForm";
+import { RepoGitSettings } from "../-settings/RepoGitSettings";
 
 export const Route = createFileRoute("/projects/$project_id_/settings")({ component: ProjectSettingsPage });
 
@@ -30,17 +30,7 @@ function ProjectSettingsPage() {
                 </div>
             </header>
             <main className="mx-auto max-w-xl space-y-4 px-4 pt-6 pb-[max(2rem,env(safe-area-inset-bottom))]">
-                <section aria-labelledby="repo-git-heading" className="space-y-4">
-                    <div>
-                        <h2 id="repo-git-heading" className="text-lg font-semibold">
-                            Git
-                        </h2>
-                        <p className="text-sm text-muted-foreground">
-                            Overrides for this repository. Empty values fall back to the global git config.
-                        </p>
-                    </div>
-                    <GitConfigForm scope="local" projectId={project_id} />
-                </section>
+                <RepoGitSettings projectId={project_id} />
             </main>
         </div>
     );

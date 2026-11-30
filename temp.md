@@ -2,7 +2,7 @@
 
 **Audience:** Claude Code, working in the git-scm repo (Go server in `server/`, React SPA in `web/`, runs inside Termux on Android).
 **Suggested location:** `docs/workspace-tabs-plan.md` (a `PLAN.md` already exists at the repo root, so this file is named differently).
-**Status:** the audit is done ([docs/workspace-audit.md](docs/workspace-audit.md)). Phases 1 to 7 are open.
+**Status:** the audit is done ([docs/workspace-audit.md](docs/workspace-audit.md)). The tab store, URL mapping and editor registry are in `web/src/workspace/`, not yet used by the UI. Phases 2 to 7 are open.
 
 ---
 
@@ -65,17 +65,19 @@ Concept mapping to VS Code:
 ## 5. Data model
 
 ```ts
-type TabType = 'git-graph' | 'settings' | 'file';   // extended only through the registry
+type TabType = 'git-graph' | 'settings' | 'file' | 'diff';   // extended only through the registry
 
 interface Tab {
   id: string;          // always equal to `resource`; canonical identity
   resource: string;    // 'git-graph://main' | 'settings://project' | 'file:///<repo-relative path>'
+                       // | 'diff://staged/<path>' | 'diff://changes/<path>'
   type: TabType;
   title: string;
   preview: boolean;    // italic; replaced by the next preview open
   pinned: boolean;     // stays leftmost; skipped by "close all / others"
   readOnly: boolean;   // drives the lock icon
-  dirty: boolean;
+  dirty: boolean;      // never persisted: the unsaved text is not
+  origPath?: string;   // a staged rename's diff: the old path
 }
 
 interface PersistedWorkspace {          // server-side, per project
@@ -113,6 +115,7 @@ One splat route: `/projects/:projectId/*`. The layout never remounts when switch
 | git-graph | `git-graph://main` | `/projects/:pid/git-graph` |
 | settings | `settings://project` | `/projects/:pid/settings` |
 | file | `file:///<path>` | `/projects/:pid/file/<path>` |
+| diff | `diff://staged/<path>`, `diff://changes/<path>` | `/projects/:pid/diff/staged/<path>`, `/projects/:pid/diff/changes/<path>` |
 | (bare) | n/a | `/projects/:pid` leads to the last active tab, or an empty state |
 
 - Encode each path segment with `encodeURIComponent` and decode on the way back. Round-trip test with spaces, `#`, `%`, and non-ASCII names.
@@ -145,17 +148,6 @@ DELETE /api/projects/{id}/workspace   204 (reset)
 
 ## 8. Phases
 
-### Phase 1: Pure store and registry (no visible UI change)
-
-- Store factory `createWorkspaceStore(projectId, storage)` implementing section 5. Instances cached per project in a `Map`; React context provider plus `useWs(selector)` hook.
-- For now inject a `localStorage` storage adapter. Phase 4 swaps it for the server adapter.
-- `editorRegistry: Record<TabType, { component, icon, keepAlive?, label }>`; heavy panes (Git Graph) loaded with `React.lazy`.
-- `toPath(projectId, tab)` and `fromPath(projectId, pathname)` as a pure module.
-- `persist` options: `version: 1`, `partialize` to the persisted fields only, and a `merge` that drops tabs whose type is not in the registry, filters `mru` to existing ids, and repairs `activeId`.
-
-**Tests (Vitest):** every store behavior and invariant from section 5; `toPath`/`fromPath` round trips including awkward filenames; `merge` with corrupt, empty, and unknown-type input.
-**Done when:** tests pass and the store module imports no UI code.
-
 ### Phase 2: Wire the existing UI to the store
 
 - Replace current tab state in `Workspace` and the tab bar with the store. Sidebar actions (file tap, Git Graph entry, Settings entry) call `openEditor`.
@@ -163,12 +155,16 @@ DELETE /api/projects/{id}/workspace   204 (reset)
 - Panes render through the registry. Inactive `keepAlive` panes stay mounted with the `hidden` attribute; other inactive panes unmount.
 - Mobile: after `openEditor` from the sidebar, set `mobilePane = 'workspace'`.
 - Move layout state (`sidebarView`, `sidebarOpen`, `mobilePane`) into a separate small store persisted in `localStorage`.
+- Unsaved text (`buffer`, `baseEtag`, `changedOnDisk`) is still in `stores/workspace.ts`, keyed by path. Decide where it lives, call `setDirty` from the editor, and keep the watched-files list fed from the new tabs.
+- The new store starts empty; the current UI starts with a pinned Git Graph tab. Keep that on first run.
+- The store has no "close to the right" or "close saved" action, and closing does not ask about unsaved edits. Both stay the tab bar's job.
 
 **Done when:** all existing flows behave as before, opening the same resource twice yields one tab, closing a tab activates the most recently used one, and there are no visual regressions at either viewport.
 
 ### Phase 3: URL sync and Go SPA fallback
 
-- Go: implement the SPA fallback from section 7.
+- Go: fix the SPA fallback in `server/internal/ui/ui.go`. It returns 404 for any missing path with an extension, so refreshing `/projects/<id>/file/PLAN.md` fails in the built app. Paths under `/projects/` must serve `index.html`; missing assets must stay 404.
+- Pass `fromPath` the percent-encoded pathname; check whether the router's `location.pathname` is already decoded.
 - `useRouteSync(projectId)` implementing the section 6 rules. It lives in an inner component that mounts only after hydration (in this phase hydration is synchronous, in Phase 4 it becomes async).
 
 **Done when:** all of these work with no render loop: deep link into a file, refresh on each tab type, bare project URL, unknown path, browser back and forward, and rapid tab switching leaves `history.length` unchanged.
@@ -182,7 +178,7 @@ DELETE /api/projects/{id}/workspace   204 (reset)
   - Flush pending writes on `visibilitychange` (hidden) and `pagehide` using `fetch(..., { keepalive: true })`. Mobile browsers do not reliably fire `beforeunload`.
   - **Never PUT before a successful GET has completed.** If the initial GET fails (server down), start empty in memory and do not overwrite the stored file until a GET succeeds.
 - Hydration gate: show a skeleton until `store.persist.hasHydrated()`; mount the route sync after that.
-- One-time migration: if a Phase 1 to 3 `localStorage` workspace key exists and the server has no file, import it, then delete the local key.
+- One-time migration: if a `localStorage` workspace key (`git-scm:tabs:<projectId>`) exists and the server has no file, import it, then delete the local key.
 
 **Done when:** restarting the Go server and reopening the browser restores the same tabs; opening the project from a second browser shows the same tabs; no partial JSON file is ever left behind.
 
@@ -249,4 +245,4 @@ DELETE /api/projects/{id}/workspace   204 (reset)
 
 ## 12. Kickoff prompt to paste into Claude Code
 
-> Read `temp.md` and `docs/workspace-audit.md` fully. Implement **Phase 1 only**: run typecheck, lint, and tests, list what I should check manually on my phone, commit with a conventional message, remove the finished phase from `temp.md`, then wait for my go-ahead.
+> Read `temp.md` and `docs/workspace-audit.md` fully. Implement **Phase 2 only**: run typecheck, lint, and tests, list what I should check manually on my phone, commit with a conventional message, remove the finished phase from `temp.md`, then wait for my go-ahead.
