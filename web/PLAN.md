@@ -5,7 +5,8 @@ API shape: see [../PLAN.md](../PLAN.md).
 
 ## Decisions
 
-- State: server data in Query, UI/session in Zustand (`src/stores/workspace.ts`), active file in the URL.
+- State: server data in Query; Zustand for tabs and unsaved text (`src/workspace/store.ts`, per project), layout
+  (`src/stores/layout.ts`) and the sidebar's contents (`src/stores/workspace.ts`). Active file in the URL.
 - Mobile-first: drawer sidebar + bottom nav on phones; VS Code layout at `md+`.
   Snap-scroll tab strip, `100dvh`, safe-area insets, 44px touch targets, long-press menus.
 - Editor: CodeMirror 6 (lazy-loaded, as are its language packs). Not Monaco. Diffs use `@codemirror/merge`:

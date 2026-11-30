@@ -72,6 +72,17 @@ export function parseResource(resource: string): Resource | null {
 
 const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
+/** The file a tab shows, as a file or as a diff; `undefined` for other tabs. */
+export function pathOf(resource: string): string | undefined {
+    const parsed = parseResource(resource);
+    return parsed && "path" in parsed ? parsed.path : undefined;
+}
+
+/** Every file on screen in some tab, each once. */
+export const openPaths = (tabs: Pick<Tab, "resource">[]): string[] => [
+    ...new Set(tabs.flatMap((t) => pathOf(t.resource) ?? [])),
+];
+
 /** The editor input for a resource, with its default title. */
 export function editorInput(resource: Resource): EditorInput {
     const base = { resource: formatResource(resource), type: resource.type };

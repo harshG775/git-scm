@@ -2,7 +2,7 @@
 
 **Audience:** Claude Code, working in the git-scm repo (Go server in `server/`, React SPA in `web/`, runs inside Termux on Android).
 **Suggested location:** `docs/workspace-tabs-plan.md` (a `PLAN.md` already exists at the repo root, so this file is named differently).
-**Status:** the audit is done ([docs/workspace-audit.md](docs/workspace-audit.md)). The tab store, URL mapping and editor registry are in `web/src/workspace/`, not yet used by the UI. Phases 2 to 7 are open.
+**Status:** the audit is done ([docs/workspace-audit.md](docs/workspace-audit.md)). The UI runs on the tab store, URL mapping helpers and editor registry in `web/src/workspace/`; tabs are saved in `localStorage`, and layout in `web/src/stores/layout.ts`. Phases 3 to 7 are open.
 
 ---
 
@@ -148,23 +148,12 @@ DELETE /api/projects/{id}/workspace   204 (reset)
 
 ## 8. Phases
 
-### Phase 2: Wire the existing UI to the store
-
-- Replace current tab state in `Workspace` and the tab bar with the store. Sidebar actions (file tap, Git Graph entry, Settings entry) call `openEditor`.
-- Keep preview italics, lock icon, close button, and overflow menu exactly as they look today. Add a **pin** action in the overflow menu (desktop: double-click a tab also pins).
-- Panes render through the registry. Inactive `keepAlive` panes stay mounted with the `hidden` attribute; other inactive panes unmount.
-- Mobile: after `openEditor` from the sidebar, set `mobilePane = 'workspace'`.
-- Move layout state (`sidebarView`, `sidebarOpen`, `mobilePane`) into a separate small store persisted in `localStorage`.
-- Unsaved text (`buffer`, `baseEtag`, `changedOnDisk`) is still in `stores/workspace.ts`, keyed by path. Decide where it lives, call `setDirty` from the editor, and keep the watched-files list fed from the new tabs.
-- The new store starts empty; the current UI starts with a pinned Git Graph tab. Keep that on first run.
-- The store has no "close to the right" or "close saved" action, and closing does not ask about unsaved edits. Both stay the tab bar's job.
-
-**Done when:** all existing flows behave as before, opening the same resource twice yields one tab, closing a tab activates the most recently used one, and there are no visual regressions at either viewport.
-
 ### Phase 3: URL sync and Go SPA fallback
 
 - Go: fix the SPA fallback in `server/internal/ui/ui.go`. It returns 404 for any missing path with an extension, so refreshing `/projects/<id>/file/PLAN.md` fails in the built app. Paths under `/projects/` must serve `index.html`; missing assets must stay 404.
 - Pass `fromPath` the percent-encoded pathname; check whether the router's `location.pathname` is already decoded.
+- The repository menu already opens the settings tab. The old `/projects/<id>/settings` page still exists and is now reached only by URL; route that path to the tab.
+- The unsaved-edits guard in `projects/$project_id.tsx` blocks any change of pathname. Once tabs change the pathname, it must only block leaving the project.
 - `useRouteSync(projectId)` implementing the section 6 rules. It lives in an inner component that mounts only after hydration (in this phase hydration is synchronous, in Phase 4 it becomes async).
 
 **Done when:** all of these work with no render loop: deep link into a file, refresh on each tab type, bare project URL, unknown path, browser back and forward, and rapid tab switching leaves `history.length` unchanged.
@@ -245,4 +234,4 @@ DELETE /api/projects/{id}/workspace   204 (reset)
 
 ## 12. Kickoff prompt to paste into Claude Code
 
-> Read `temp.md` and `docs/workspace-audit.md` fully. Implement **Phase 2 only**: run typecheck, lint, and tests, list what I should check manually on my phone, commit with a conventional message, remove the finished phase from `temp.md`, then wait for my go-ahead.
+> Read `temp.md` and `docs/workspace-audit.md` fully. Implement **Phase 3 only**: run typecheck, lint, and tests, list what I should check manually on my phone, commit with a conventional message, remove the finished phase from `temp.md`, then wait for my go-ahead.

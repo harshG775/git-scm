@@ -7,8 +7,9 @@ architecture underneath them does not: the visible editor tabs are local React s
 separate persisted Zustand store holds another tab model. There is no editor registry, editor
 URL synchronization, or server-side workspace persistence.
 
-Since this audit, a new tab store, resource and URL helpers and an editor registry were added in
-[`web/src/workspace/`](../web/src/workspace/). The UI does not use them yet.
+Since this audit, the UI moved to a single tab store, resource and URL helpers and an editor
+registry in [`web/src/workspace/`](../web/src/workspace/). The summary above and "Current
+implementation" below describe the code before that change.
 
 The plan is feasible, but should be updated to build on the current code rather than assume a
 single existing tab model. Keep the existing UI and use TanStack Router (already installed), not
@@ -60,7 +61,6 @@ React Router. The path guard is already implemented; the Go SPA fallback needs a
 
 | Phase | Existing coverage | What remains / adjustment |
 |---|---|---|
-| 2 — Wire UI | Layout, file/graph panes, preview/pin/close UX exist. | Make the unified store authoritative and preserve the current UI. Decide whether project settings becomes an editor tab; keep global app settings separate unless there is a specific UX reason to move it. |
 | 3 — URL sync | No tab URL sync or deep-link routes exist. | Implement with TanStack Router and generated file routes. Fix Go's SPA fallback for file paths with extensions. Preserve the project layout across child editor routes. |
 | 4 — Server persistence | Only browser `localStorage` persistence exists; visible editor tabs themselves are not restored. | Add the workspace API and async hydration. Store data under the existing `config.DefaultDir()` (default `~/.git-scm`, overridable by `GIT_SCM_HOME`) rather than `os.UserConfigDir()`, so it honors the app's configured data location. Prefer the existing `/api/p/{id}/...` convention. |
 | 5 — View state | No per-tab view-state persistence. | Implement after store/route identity is stable. |

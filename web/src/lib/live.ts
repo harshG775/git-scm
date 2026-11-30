@@ -1,9 +1,12 @@
 import { useEffect, useState } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { ApiError, api, type FileContent } from "#/lib/api";
 import { fileKey } from "#/lib/queries";
-import { fileTab, useWorkspace } from "#/stores/workspace";
+import { useWorkspace } from "#/stores/workspace";
+import { openPaths, parseResource } from "#/workspace/model";
+import { getWorkspaceStore } from "#/workspace/store";
 
 /** Identifies this page load to the server; the event stream and the watch list are matched by it. */
 export const clientId =
@@ -19,10 +22,11 @@ export const clientId =
 export async function checkFile(queryClient: QueryClient, projectId: string, path: string): Promise<void> {
     const key = fileKey(projectId, path);
     const cachedEtag = () => queryClient.getQueryData<FileContent>(key)?.etag;
+    const draft = () => getWorkspaceStore(projectId).getState().drafts[path];
     /** The disk version the screen is based on: what edits started from, else what is cached. */
-    const heldEtag = () => fileTab(path)?.baseEtag ?? cachedEtag();
+    const heldEtag = () => draft()?.baseEtag ?? cachedEtag();
     // never loaded in this session: it will be fetched fresh when opened
-    if (cachedEtag() === undefined && fileTab(path)?.buffer === undefined) return;
+    if (cachedEtag() === undefined && !draft()) return;
 
     const before = heldEtag();
     let fresh: FileContent | undefined;
@@ -34,31 +38,36 @@ export async function checkFile(queryClient: QueryClient, projectId: string, pat
     }
     // Everything is read again here: the user may have typed or saved while the request was in flight.
     if (heldEtag() !== before) return; // a newer version arrived meanwhile; this answer may be stale
-    const tab = fileTab(path);
-    const dirty = tab?.buffer !== undefined;
+    const unsaved = draft();
+    const { markChanged } = getWorkspaceStore(projectId).getState();
 
     if (!fresh) {
         // Deleted, became binary, too large, ... Show the error for a clean tab; keep a dirty one editable.
-        if (!dirty) await queryClient.invalidateQueries({ queryKey: key });
+        if (!unsaved) await queryClient.invalidateQueries({ queryKey: key });
         // An unreachable server says nothing about the file, and neither does a deletion already accepted.
-        else if (failure instanceof ApiError && !(failure.status === 404 && tab.baseEtag === "")) {
-            useWorkspace.getState().markChanged(path, true);
+        else if (failure instanceof ApiError && !(failure.status === 404 && unsaved.baseEtag === "")) {
+            markChanged(path, true);
         }
         return;
     }
 
     if (fresh.etag === before) return; // our own save, or a touch with no content change
-    if (dirty) useWorkspace.getState().markChanged(path, true);
+    if (unsaved) markChanged(path, true);
     else queryClient.setQueryData(key, fresh);
 }
 
 /** After (re)connecting we may have missed events, so re-check everything that is on screen. */
 export async function resync(queryClient: QueryClient, projectId: string): Promise<void> {
-    const files = useWorkspace.getState().tabs.filter((t) => t.kind === "file");
+    const files = getWorkspaceStore(projectId)
+        .getState()
+        .tabs.flatMap((t) => {
+            const resource = parseResource(t.resource);
+            return resource?.type === "file" ? [resource.path] : [];
+        });
     await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["tree", projectId] }),
         queryClient.invalidateQueries({ queryKey: ["git", projectId] }),
-        ...files.map((t) => checkFile(queryClient, projectId, t.path)),
+        ...files.map((path) => checkFile(queryClient, projectId, path)),
     ]);
 }
 
@@ -71,8 +80,9 @@ export function useLiveUpdates(projectId: string): boolean {
     const queryClient = useQueryClient();
     const dirs = useWorkspace(useShallow((s) => ["", ...s.expanded]));
     // files shown in an editor or a diff, each once
-    const files = useWorkspace(
-        useShallow((s) => [...new Set(s.tabs.filter((t) => t.kind !== "graph").map((t) => t.path))]),
+    const files = useStore(
+        getWorkspaceStore(projectId),
+        useShallow((s) => openPaths(s.tabs)),
     );
     const [ready, setReady] = useState(false);
     const [visible, setVisible] = useState(() => !document.hidden);

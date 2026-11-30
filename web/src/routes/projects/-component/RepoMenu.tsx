@@ -19,6 +19,7 @@ export function RepoMenu({
     open,
     onOpenChange,
     onSwitchBranch,
+    onOpenSettings,
 }: {
     projectId: string;
     projectName?: string;
@@ -29,6 +30,7 @@ export function RepoMenu({
     open: boolean;
     onOpenChange: (open: boolean) => void;
     onSwitchBranch: () => void;
+    onOpenSettings: () => void;
 }) {
     const { data: projects } = useQuery(projectsOptions);
     const navigate = useNavigate();
@@ -44,7 +46,7 @@ export function RepoMenu({
     };
     const openSettings = () => {
         onOpenChange(false);
-        void navigate({ to: "/projects/$project_id/settings", params: { project_id: projectId } });
+        onOpenSettings();
     };
 
     return (

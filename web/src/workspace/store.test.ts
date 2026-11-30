@@ -192,6 +192,72 @@ test("reporting the same dirty state again changes nothing", () => {
     expect(s().tabs).toBe(before);
 });
 
+test("unsaved text marks the tab and remembers the version it was edited from", () => {
+    s().openEditor(a);
+    s().setBuffer("a", "one", '"e1"');
+    s().setBuffer("a", "two", '"e2"');
+    expect(s().drafts.a).toEqual({ buffer: "two", baseEtag: '"e1"' });
+    expect(tab(A)).toMatchObject({ dirty: true, preview: false });
+    s().markChanged("a", true);
+    s().rebase("a", '"e3"');
+    expect(s().drafts.a).toEqual({ buffer: "two", baseEtag: '"e3"', changedOnDisk: false });
+    s().setBuffer("a", undefined);
+    expect(s().drafts).toEqual({});
+    expect(tab(A)?.dirty).toBe(false);
+});
+
+test("typing more re-renders nothing that watches the tabs", () => {
+    s().openEditor(a);
+    s().setBuffer("a", "one");
+    const before = s().tabs;
+    s().setBuffer("a", "two");
+    expect(s().tabs).toBe(before);
+});
+
+test("only an open file tab can hold unsaved text", () => {
+    s().openEditor(diffInput("a", false));
+    s().setBuffer("a", "edited");
+    s().markChanged("a", true);
+    s().rebase("a", '"e"');
+    expect(s().drafts).toEqual({});
+    expect(s().tabs[0].dirty).toBe(false);
+});
+
+test.each([
+    ["closeEditor", () => s().closeEditor(A)],
+    ["closeOthers", () => s().closeOthers(B)],
+    ["closeAll", () => s().closeAll()],
+])("%s drops the closed files' unsaved text", (_, close) => {
+    s().openEditor(a, keep);
+    s().openEditor(b, keep);
+    s().setBuffer("a", "edited");
+    close();
+    expect(s().drafts).toEqual({});
+});
+
+test("closing another tab, or the file's diff, keeps unsaved text", () => {
+    s().openEditor(a, keep);
+    s().openEditor(diffInput("a", false));
+    s().setBuffer("a", "edited");
+    s().openEditor(b); // replaces the diff preview
+    s().closeEditor(B);
+    expect(s().drafts.a?.buffer).toBe("edited");
+});
+
+test("discarding leaves the tabs open and clean", () => {
+    s().openEditor(a);
+    s().setBuffer("a", "edited");
+    s().discardDrafts();
+    expect(s().drafts).toEqual({});
+    expect(s().tabs).toMatchObject([{ id: A, dirty: false }]);
+});
+
+test("unsaved text is never stored", () => {
+    s().openEditor(a);
+    s().setBuffer("a", "secret-draft");
+    expect(storage.items.get(storageKey("p"))).not.toContain("secret-draft");
+});
+
 test("view state merges, per tab", () => {
     s().openEditor(a);
     s().setViewState(A, { scrollTop: 10 });
@@ -304,6 +370,18 @@ test("a storage that loads later is repaired the same way", async () => {
     const later = createWorkspaceStore("p", { ...memoryStorage(), getItem: async () => saved });
     await new Promise<void>((done) => later.persist.onFinishHydration(() => done()));
     expect(later.getState().activeId).toBe(A);
+});
+
+test("a project with nothing stored starts on a pinned Git Graph", () => {
+    const fresh = getWorkspaceStore("fresh", memoryStorage()).getState();
+    assertInvariants(fresh);
+    expect(fresh.tabs).toMatchObject([{ id: graphInput().resource, pinned: true, preview: false }]);
+});
+
+test("a stored workspace with no tabs stays empty", () => {
+    const emptied = '{"state":{"tabs":[],"activeId":null,"mru":[],"viewState":{}},"version":1}';
+    const stored = { ...memoryStorage(), getItem: () => emptied };
+    expect(getWorkspaceStore("emptied", stored).getState().tabs).toEqual([]);
 });
 
 test("there is one store per project", () => {

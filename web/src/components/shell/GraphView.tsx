@@ -10,7 +10,6 @@ import { resync } from "#/lib/live";
 import { gitLogOptions, gitStatusOptions } from "#/lib/queries";
 import { timeAgo } from "#/lib/time";
 import { useIsDesktop } from "#/lib/use-media-query";
-import { useWorkspace } from "#/stores/workspace";
 
 export const ROW_H = 72;
 const PAD = 10;
@@ -31,7 +30,7 @@ const fullDate = (t: number) =>
         minute: "2-digit",
     });
 
-export function GraphView({ projectId }: { projectId: string }) {
+export function GraphView({ projectId, onOpenChanges }: { projectId: string; onOpenChanges: () => void }) {
     const queryClient = useQueryClient();
     const desktop = useIsDesktop();
     const [scope, setScope] = useState<"current" | "local" | "all">("current");
@@ -107,6 +106,7 @@ export function GraphView({ projectId }: { projectId: string }) {
                     uncommittedCounts={uncommittedCounts}
                     onSelect={(id) => setSelected((cur) => (cur === id ? null : id))}
                     onMore={() => setLimit((l) => l + PAGE)}
+                    onOpenChanges={onOpenChanges}
                     loadingMore={isPlaceholderData}
                 />
             )}
@@ -121,6 +121,7 @@ export function Graph({
     uncommittedCounts,
     onSelect,
     onMore,
+    onOpenChanges,
     loadingMore,
 }: {
     log: GitLog;
@@ -129,6 +130,8 @@ export function Graph({
     uncommittedCounts?: UncommittedCounts;
     onSelect: (id: string) => void;
     onMore: () => void;
+    /** Shows the list of uncommitted changes. */
+    onOpenChanges: () => void;
     loadingMore: boolean;
 }) {
     const items = buildItems(log, uncommittedCounts);
@@ -182,7 +185,7 @@ export function Graph({
                     )}
                 </div>
             </div>
-            {picked && <Details item={picked} log={log} />}
+            {picked && <Details item={picked} log={log} onOpenChanges={onOpenChanges} />}
         </div>
     );
 }
@@ -405,10 +408,7 @@ export function Lines({
     );
 }
 
-function Details({ item, log }: { item: GraphItem; log: GitLog }) {
-    const selectPanel = useWorkspace((s) => s.selectPanel);
-    const desktop = useIsDesktop();
-
+function Details({ item, log, onOpenChanges }: { item: GraphItem; log: GitLog; onOpenChanges: () => void }) {
     return (
         <div className="min-h-0 flex-[2] overflow-auto border-t bg-sidebar p-3 text-sm">
             {item.kind === "uncommitted" && (
@@ -419,12 +419,7 @@ function Details({ item, log }: { item: GraphItem; log: GitLog }) {
                     <p className="mt-1 text-xs text-muted-foreground">
                         On {log.detached ? "a detached HEAD" : log.headBranch}.
                     </p>
-                    <Button
-                        size="sm"
-                        variant="outline"
-                        className="mt-2 h-9 md:h-7"
-                        onClick={() => selectPanel("git", desktop)}
-                    >
+                    <Button size="sm" variant="outline" className="mt-2 h-9 md:h-7" onClick={onOpenChanges}>
                         Open Source Control
                     </Button>
                 </>

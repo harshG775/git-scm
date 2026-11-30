@@ -1,7 +1,7 @@
 // The open tabs of one project. No UI here: components read it through context.tsx.
 import { createStore } from "zustand/vanilla";
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
-import { editorInput, parseResource, type EditorInput, type Tab } from "./model";
+import { editorInput, fileInput, graphInput, parseResource, type EditorInput, type Tab } from "./model";
 
 /** What a pane wants back when it is shown again, such as its scroll position. */
 export type ViewState = { scrollTop?: number; selectedSha?: string; [key: string]: unknown };
@@ -13,6 +13,15 @@ export interface WorkspaceData {
     /** Tab ids, most recently active first. */
     mru: string[];
     viewState: Record<string, ViewState>;
+}
+
+/** A file's unsaved text. Kept in memory only. */
+export interface Draft {
+    buffer: string;
+    /** ETag of the disk version `buffer` was edited from; a save is only accepted against it. */
+    baseEtag?: string;
+    /** The file changed on disk under the edits: the user must pick a side. */
+    changedOnDisk?: boolean;
 }
 
 export interface WorkspaceActions {
@@ -33,9 +42,22 @@ export interface WorkspaceActions {
     /** A first edit also keeps a preview tab, so the next preview cannot replace unsaved work. */
     setDirty: (id: string, dirty: boolean) => void;
     setViewState: (id: string, patch: ViewState) => void;
+    /**
+     * Records the unsaved text of an open file tab and marks it dirty; `undefined` makes it clean.
+     * `etag` is the version being edited; it is recorded by the first edit and kept until clean.
+     */
+    setBuffer: (path: string, buffer: string | undefined, etag?: string) => void;
+    /** Moves unsaved edits onto a newer disk version (after a save, or "keep mine") and unflags. */
+    rebase: (path: string, etag: string) => void;
+    markChanged: (path: string, changed: boolean) => void;
+    discardDrafts: () => void;
 }
 
-export type WorkspaceState = WorkspaceData & WorkspaceActions;
+export type WorkspaceState = WorkspaceData &
+    WorkspaceActions & {
+        /** By file path. Closing a file's tab drops its draft. */
+        drafts: Record<string, Draft>;
+    };
 
 const empty: WorkspaceData = { tabs: [], activeId: null, mru: [], viewState: {} };
 
@@ -54,6 +76,24 @@ function without(data: WorkspaceData, gone: Set<string>, next?: string): Workspa
     // a restored tab that was never activated is not in `mru`
     const activeId = next ?? mru[0] ?? tabs.at(-1)?.id ?? null;
     return { tabs, viewState, activeId, mru: activeId === null ? mru : toFront(mru, activeId) };
+}
+
+/** `without`, plus the drafts of the files whose tabs go. */
+function close(state: WorkspaceState, gone: Set<string>, next?: string) {
+    const drafts = Object.entries(state.drafts).filter(([path]) => !gone.has(fileInput(path).resource));
+    return { ...without(state, gone, next), drafts: Object.fromEntries(drafts) };
+}
+
+/** The same array if nothing changes, so that editors reporting each keystroke re-render nothing. */
+function markDirty(tabs: Tab[], id: string, dirty: boolean) {
+    if (!tabs.some((t) => t.id === id && t.dirty !== dirty)) return tabs;
+    return tabs.map((t) => (t.id === id ? { ...t, dirty, preview: dirty ? false : t.preview } : t));
+}
+
+/** `state` with `change` applied to the draft of `path`, if it has one. */
+function amend(state: WorkspaceState, path: string, change: Partial<Draft>) {
+    const draft = state.drafts[path];
+    return draft ? { drafts: { ...state.drafts, [path]: { ...draft, ...change } } } : state;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -149,11 +189,13 @@ const jsonStorage = (storage: StateStorage) =>
 
 export const storageKey = (projectId: string) => `git-scm:tabs:${projectId}`;
 
-export function createWorkspaceStore(projectId: string, storage: StateStorage = browserStorage) {
+/** `firstRun` is what the workspace shows while nothing has been stored for it. */
+export function createWorkspaceStore(projectId: string, storage: StateStorage = browserStorage, firstRun?: unknown) {
     return createStore<WorkspaceState>()(
         persist(
             (set) => ({
-                ...empty,
+                ...(firstRun === undefined ? empty : restore(firstRun)),
+                drafts: {},
 
                 openEditor: (input, { preview = true, pinned = false } = {}) =>
                     set((s) => {
@@ -189,19 +231,19 @@ export function createWorkspaceStore(projectId: string, storage: StateStorage = 
                             activeId: id,
                             mru,
                         };
-                        return without(swapped, new Set([replaced.id]));
+                        return close(swapped, new Set([replaced.id]));
                     }),
 
-                closeEditor: (id) => set((s) => (has(s, id) ? without(s, new Set([id])) : s)),
+                closeEditor: (id) => set((s) => (has(s, id) ? close(s, new Set([id])) : s)),
 
                 closeOthers: (id) =>
                     set((s) => {
                         if (!has(s, id)) return s;
                         const others = s.tabs.filter((t) => t.id !== id && !t.pinned);
-                        return without(s, new Set(others.map((t) => t.id)), id);
+                        return close(s, new Set(others.map((t) => t.id)), id);
                     }),
 
-                closeAll: () => set((s) => without(s, new Set(s.tabs.filter((t) => !t.pinned).map((t) => t.id)))),
+                closeAll: () => set((s) => close(s, new Set(s.tabs.filter((t) => !t.pinned).map((t) => t.id)))),
 
                 activate: (id) => set((s) => (has(s, id) ? { activeId: id, mru: toFront(s.mru, id) } : s)),
 
@@ -219,19 +261,32 @@ export function createWorkspaceStore(projectId: string, storage: StateStorage = 
 
                 setDirty: (id, dirty) =>
                     set((s) => {
-                        // editors report on every keystroke: only a change should re-render anything
-                        if (!s.tabs.some((t) => t.id === id && t.dirty !== dirty)) return s;
-                        return {
-                            tabs: s.tabs.map((t) =>
-                                t.id === id ? { ...t, dirty, preview: dirty ? false : t.preview } : t,
-                            ),
-                        };
+                        const tabs = markDirty(s.tabs, id, dirty);
+                        return tabs === s.tabs ? s : { tabs };
                     }),
 
                 setViewState: (id, patch) =>
                     set((s) =>
                         has(s, id) ? { viewState: { ...s.viewState, [id]: { ...s.viewState[id], ...patch } } } : s,
                     ),
+
+                setBuffer: (path, buffer, etag) =>
+                    set((s) => {
+                        const id = fileInput(path).resource;
+                        if (!has(s, id)) return s;
+                        const { [path]: draft, ...others } = s.drafts;
+                        if (buffer === undefined) {
+                            return draft ? { drafts: others, tabs: markDirty(s.tabs, id, false) } : s;
+                        }
+                        const next = { ...draft, buffer, baseEtag: draft?.baseEtag ?? etag };
+                        return { drafts: { ...others, [path]: next }, tabs: markDirty(s.tabs, id, true) };
+                    }),
+
+                rebase: (path, baseEtag) => set((s) => amend(s, path, { baseEtag, changedOnDisk: false })),
+
+                markChanged: (path, changedOnDisk) => set((s) => amend(s, path, { changedOnDisk })),
+
+                discardDrafts: () => set((s) => ({ drafts: {}, tabs: s.tabs.map((t) => ({ ...t, dirty: false })) })),
             }),
             {
                 name: storageKey(projectId),
@@ -255,11 +310,13 @@ export type WorkspaceStore = ReturnType<typeof createWorkspaceStore>;
 
 const stores = new Map<string, WorkspaceStore>();
 
+const FIRST_RUN = { tabs: [{ ...graphInput(), pinned: true }] };
+
 /** One store per project for the life of the page. `storage` only matters on the first call. */
 export function getWorkspaceStore(projectId: string, storage?: StateStorage): WorkspaceStore {
     let store = stores.get(projectId);
     if (!store) {
-        store = createWorkspaceStore(projectId, storage);
+        store = createWorkspaceStore(projectId, storage, FIRST_RUN);
         stores.set(projectId, store);
     }
     return store;

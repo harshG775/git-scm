@@ -1,4 +1,4 @@
-import { Ellipsis, FileCode, FileDiff, FileText, GitGraph, Lock, Pin, SquareTerminal, X } from "lucide-react";
+import { Ellipsis, FileCode, FileText, Lock, Pin, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { cn } from "#/lib/utils";
 import { Button, buttonVariants } from "#/components/ui/button";
@@ -10,60 +10,32 @@ import {
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu";
-export type GitLetter = "M" | "A" | "U" | "D";
+import { useWs } from "#/workspace/context";
+import { parseResource, type Tab } from "#/workspace/model";
+import { editorRegistry } from "#/workspace/registry";
 
-export interface EditorTab {
-    id: string;
-    name: string;
-    /** Shown after the name, e.g. "(Index)" for a staged diff. */
-    suffix?: string;
-    git?: GitLetter;
-    /** Unsaved edits: the close button becomes a dot. */
-    dirty?: boolean;
-    /** Opened by a single tap: italic, replaced by the next preview, pinned by a double tap. */
-    preview?: boolean;
-    /** Pinned tabs sit first, can't be closed by accident and survive "Close All". */
-    pinned?: boolean;
-    readOnly?: boolean;
-    /** Project-relative path of a real file; tabs without one are mock content. */
-    path?: string;
-    /** Defaults to a file. A terminal tab has no git status and shows a shell instead of code. */
-    kind?: "file" | "diff" | "terminal" | "graph";
-    /** Diff tabs only: HEAD against the index, rather than the index against the working file. */
-    staged?: boolean;
-    /** A staged rename's diff: the path it came from. */
-    origPath?: string;
-}
-
-const GIT_COLOR: Record<GitLetter, string> = {
-    M: "text-sidebar-primary",
-    A: "text-sidebar-primary",
-    U: "text-sidebar-primary",
-    D: "text-destructive",
+const tabIcon = (tab: Tab) => {
+    if (tab.type !== "file") return editorRegistry[tab.type].icon;
+    return /\.(tsx?|jsx?|css|json|go)$/.test(tab.title) ? FileCode : FileText;
 };
 
-const tabIcon = (tab: EditorTab) =>
-    tab.kind === "diff"
-        ? FileDiff
-        : tab.kind === "graph"
-          ? GitGraph
-          : tab.kind === "terminal"
-            ? SquareTerminal
-            : /\.(tsx?|jsx?|css|json|go)$/.test(tab.name)
-              ? FileCode
-              : FileText;
+/** Shown after a diff's name, to tell its two kinds apart. */
+function tabSuffix(tab: Tab) {
+    const resource = parseResource(tab.resource);
+    if (resource?.type !== "diff") return undefined;
+    return resource.staged ? "(Staged)" : "(Changes)";
+}
 
-export function TabStrip({
-    tabs,
-    setTabs,
-    activeId,
-    setActiveId,
-}: {
-    tabs: EditorTab[];
-    setTabs: (tabs: EditorTab[]) => void;
-    activeId: string | null;
-    setActiveId: (id: string | null) => void;
-}) {
+export function TabStrip() {
+    const tabs = useWs((s) => s.tabs);
+    const activeId = useWs((s) => s.activeId);
+    const openEditor = useWs((s) => s.openEditor);
+    const activate = useWs((s) => s.activate);
+    const closeEditor = useWs((s) => s.closeEditor);
+    const closeOthers = useWs((s) => s.closeOthers);
+    const closeAll = useWs((s) => s.closeAll);
+    const pin = useWs((s) => s.pin);
+    const unpin = useWs((s) => s.unpin);
     const strip = useRef<HTMLDivElement>(null);
     const active = tabs.find((t) => t.id === activeId);
 
@@ -80,39 +52,18 @@ export function TabStrip({
         else if (tabBox.right > barBox.right) bar.scrollLeft += tabBox.right - barBox.right;
     }, [activeId, tabs.length]);
 
-    // tabs waiting for the user to confirm that their unsaved edits can be thrown away
-    const [discarding, setDiscarding] = useState<string[] | null>(null);
-    const unsaved = tabs.filter((t) => t.dirty && discarding?.includes(t.id));
+    // a close waiting for the user to confirm that unsaved edits can be thrown away
+    const [pending, setPending] = useState<{ names: string; close: () => void } | null>(null);
 
-    /**
-     * Closes `ids`; pinned tabs are skipped unless `force`. The active tab falls to its neighbour.
-     * Asks first if that would lose unsaved edits.
-     */
-    const close = (ids: string[], force = false, discard = false) => {
-        const gone = new Set(tabs.filter((t) => ids.includes(t.id) && (force || !t.pinned)).map((t) => t.id));
-        if (!discard && tabs.some((t) => t.dirty && gone.has(t.id))) {
-            setDiscarding([...gone]);
-            return;
-        }
-        const next = tabs.filter((t) => !gone.has(t.id));
-        if (activeId && gone.has(activeId)) {
-            const at = tabs.findIndex((t) => t.id === activeId);
-            setActiveId(next.length === 0 ? null : next[Math.min(at, next.length - 1)].id);
-        }
-        setTabs(next);
+    /** Runs `close`, which closes `closing`; asks first if that would lose unsaved edits. */
+    const confirmClose = (closing: Tab[], close: () => void) => {
+        const names = closing.filter((t) => t.dirty).map((t) => t.title);
+        if (names.length === 0) close();
+        else setPending({ names: names.join(", "), close });
     };
-
-    const update = (id: string, patch: Partial<EditorTab>) =>
-        setTabs(tabs.map((t) => (t.id === id ? { ...t, ...patch } : t)));
-
-    const togglePin = (id: string) => {
-        const tab = tabs.find((t) => t.id === id);
-        if (!tab) return;
-        const next = tabs.map((t) => (t.id === id ? { ...t, pinned: !t.pinned, preview: false } : t));
-        // Pinned tabs first, keeping the relative order inside each group.
-        setTabs([...next.filter((t) => t.pinned), ...next.filter((t) => !t.pinned)]);
-    };
-
+    const closeEach = (closing: Tab[]) => confirmClose(closing, () => closing.forEach((t) => closeEditor(t.id)));
+    // the bulk commands leave pinned tabs alone
+    const unpinned = tabs.filter((t) => !t.pinned);
     const idx = active ? tabs.indexOf(active) : -1;
 
     return (
@@ -121,12 +72,13 @@ export function TabStrip({
                 {tabs.map((tab) => {
                     const isActive = tab.id === activeId;
                     const Icon = tabIcon(tab);
+                    const suffix = tabSuffix(tab);
                     return (
                         <div
                             key={tab.id}
                             role="tab"
                             aria-selected={isActive}
-                            onAuxClick={(e) => e.button === 1 && close([tab.id])}
+                            onAuxClick={(e) => e.button === 1 && !tab.pinned && closeEach([tab])}
                             className={cn(
                                 "flex h-full shrink-0 items-center gap-1.5 border-b-2 border-r border-r-border pl-3",
                                 isActive
@@ -137,13 +89,13 @@ export function TabStrip({
                             <button
                                 type="button"
                                 className={cn("flex h-full items-center gap-1.5", tab.preview && "italic")}
-                                onClick={() => setActiveId(tab.id)}
-                                onDoubleClick={() => update(tab.id, { preview: false })}
+                                onClick={() => activate(tab.id)}
+                                // keeps a preview tab
+                                onDoubleClick={() => openEditor(tab, { preview: false })}
                             >
                                 <Icon className="size-3.5 shrink-0" />
-                                <span className={cn(tab.git === "D" && "line-through")}>{tab.name}</span>
-                                {tab.suffix && <span className="text-muted-foreground">{tab.suffix}</span>}
-                                {tab.git && <span className={cn("font-semibold", GIT_COLOR[tab.git])}>{tab.git}</span>}
+                                <span>{tab.title}</span>
+                                {suffix && <span className="text-muted-foreground">{suffix}</span>}
                                 {tab.readOnly && <Lock aria-label="Read-only" className="size-3 shrink-0" />}
                                 {tab.dirty && tab.pinned && (
                                     <span aria-label="Unsaved" className="size-2 shrink-0 rounded-full bg-current" />
@@ -152,8 +104,8 @@ export function TabStrip({
                             {tab.pinned ? (
                                 <button
                                     type="button"
-                                    aria-label={`Unpin ${tab.name}`}
-                                    onClick={() => togglePin(tab.id)}
+                                    aria-label={`Unpin ${tab.title}`}
+                                    onClick={() => unpin(tab.id)}
                                     className="flex size-8 items-center justify-center rounded-md active:bg-sidebar-accent [&_svg]:size-3.5"
                                 >
                                     <Pin className="fill-current" />
@@ -161,8 +113,8 @@ export function TabStrip({
                             ) : (
                                 <button
                                     type="button"
-                                    aria-label={`Close ${tab.name}${tab.dirty ? " (unsaved)" : ""}`}
-                                    onClick={() => close([tab.id])}
+                                    aria-label={`Close ${tab.title}${tab.dirty ? " (unsaved)" : ""}`}
+                                    onClick={() => closeEach([tab])}
                                     className="flex size-8 items-center justify-center rounded-md active:bg-sidebar-accent [&_svg]:size-3.5"
                                 >
                                     {tab.dirty ? <span className="size-2 rounded-full bg-current" /> : <X />}
@@ -174,21 +126,21 @@ export function TabStrip({
             </div>
 
             <NativeDialog
-                open={discarding !== null}
-                onOpenChange={(open) => !open && setDiscarding(null)}
+                open={pending !== null}
+                onOpenChange={(open) => !open && setPending(null)}
                 title="Discard unsaved changes?"
-                description={`Your edits to ${unsaved.map((t) => t.name).join(", ")} will be lost.`}
+                description={`Your edits to ${pending?.names ?? ""} will be lost.`}
             >
                 <div className="flex justify-end gap-2 px-5 py-4 font-sans">
-                    <Button type="button" variant="outline" onClick={() => setDiscarding(null)}>
+                    <Button type="button" variant="outline" onClick={() => setPending(null)}>
                         Cancel
                     </Button>
                     <Button
                         type="button"
                         variant="destructive"
                         onClick={() => {
-                            if (discarding) close(discarding, true, true);
-                            setDiscarding(null);
+                            pending?.close();
+                            setPending(null);
                         }}
                     >
                         Discard
@@ -208,37 +160,46 @@ export function TabStrip({
                     <Ellipsis />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="min-w-56">
-                    <DropdownMenuItem disabled={!active} onClick={() => active && close([active.id], true)}>
+                    <DropdownMenuItem disabled={!active} onClick={() => active && closeEach([active])}>
                         Close
                     </DropdownMenuItem>
                     <DropdownMenuItem
                         disabled={!active}
-                        onClick={() => active && close(tabs.filter((t) => t.id !== active.id).map((t) => t.id))}
+                        onClick={() =>
+                            active &&
+                            confirmClose(
+                                unpinned.filter((t) => t.id !== active.id),
+                                () => closeOthers(active.id),
+                            )
+                        }
                     >
                         Close Others
                     </DropdownMenuItem>
                     <DropdownMenuItem
                         disabled={idx < 0 || idx === tabs.length - 1}
-                        onClick={() => close(tabs.slice(idx + 1).map((t) => t.id))}
+                        onClick={() => closeEach(tabs.slice(idx + 1).filter((t) => !t.pinned))}
                     >
                         Close to the Right
                     </DropdownMenuItem>
                     <DropdownMenuItem
                         disabled={tabs.length === 0}
-                        onClick={() => close(tabs.filter((t) => !t.dirty).map((t) => t.id))}
+                        onClick={() => closeEach(unpinned.filter((t) => !t.dirty))}
                     >
                         Close Saved
                     </DropdownMenuItem>
-                    <DropdownMenuItem disabled={tabs.length === 0} onClick={() => close(tabs.map((t) => t.id))}>
+                    <DropdownMenuItem disabled={tabs.length === 0} onClick={() => confirmClose(unpinned, closeAll)}>
                         Close All
                     </DropdownMenuItem>
                     <DropdownMenuSeparator />
-                    <DropdownMenuItem disabled={!active} onClick={() => active && togglePin(active.id)}>
+                    <DropdownMenuItem
+                        disabled={!active}
+                        onClick={() => active && (active.pinned ? unpin(active.id) : pin(active.id))}
+                    >
                         {active?.pinned ? "Unpin Tab" : "Pin Tab"}
                     </DropdownMenuItem>
                     <DropdownMenuItem
                         disabled={!active}
-                        onClick={() => active && navigator.clipboard?.writeText(active.name)}
+                        onClick={() => active && navigator.clipboard?.writeText(active.title)}
                     >
                         Copy Name
                     </DropdownMenuItem>

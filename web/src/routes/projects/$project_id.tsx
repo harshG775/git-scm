@@ -9,94 +9,51 @@ import {
     PanelLeftClose,
     type LucideIcon,
 } from "lucide-react";
-import { Activity, lazy, startTransition, Suspense, useEffect, useState } from "react";
+import { Activity, useCallback, useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { ErrorBoundary } from "#/components/error-boundary";
 import { NotificationCenter } from "#/components/NotificationCenter";
 import { Button } from "#/components/ui/button";
 import { NativeDialog } from "#/components/ui/native-dialog";
 import { Skeleton } from "#/components/ui/skeleton";
-import { GraphView } from "#/components/shell/GraphView";
 import { PanelResizer } from "#/components/shell/PanelResizer";
 import { usePanelSnap } from "#/contexts/PanelSnapContext";
 import { useLiveUpdates } from "#/lib/live";
 import { gitBranchesOptions, gitStatusOptions, projectsOptions } from "#/lib/queries";
-import { diffId, hasUnsaved, useWorkspace, type Tab } from "#/stores/workspace";
+import { SIDEBAR_WIDTH, useLayout, type SidebarView } from "#/stores/layout";
+import { useWorkspace } from "#/stores/workspace";
 import { cn } from "#/lib/utils";
+import { useWs, WorkspaceProvider } from "#/workspace/context";
+import { diffInput, fileInput, graphInput, pathOf, settingsInput, type EditorInput } from "#/workspace/model";
+import { getWorkspaceStore } from "#/workspace/store";
 import { BranchesTab } from "./-component/tabs/BranchesTab";
 import { ChangesTab } from "./-component/tabs/ChangesTab";
 import { FilesTab } from "./-component/tabs/FilesTab";
-import { EditorSkeleton } from "./-component/editor-parts";
+import { EditorPanes } from "./-component/EditorPanes";
 import { RepoMenu } from "./-component/RepoMenu";
 import { SyncStatusButton, useSyncStatus } from "./-component/sync";
-import { TabStrip, type EditorTab } from "./-component/TabStrip";
+import { TabStrip } from "./-component/TabStrip";
 
 export const Route = createFileRoute("/projects/$project_id")({
     component: RouteComponent,
 });
 
-// CodeMirror is only downloaded once a file or a diff is opened
-const FileEditor = lazy(() => import("./-component/FileEditor"));
-const DiffViewer = lazy(() => import("./-component/DiffViewer"));
-
-/** Leaving the page drops the tabs, and unsaved edits with them. Module-level, so the blocker is stable. */
-const leavesUnsaved = ({ current, next }: { current: { pathname: string }; next: { pathname: string } }) =>
-    hasUnsaved() && current.pathname !== next.pathname;
-
-type NavTab = "files" | "changes" | "branches";
-
-const NAV_ITEMS: { id: NavTab; label: string; icon: LucideIcon }[] = [
+const NAV_ITEMS: { id: SidebarView; label: string; icon: LucideIcon }[] = [
     { id: "files", label: "Files", icon: Folder },
     { id: "changes", label: "Changes", icon: FileDiff },
     { id: "branches", label: "Branches", icon: GitBranch },
 ];
 
-// mock terminal session, replace with a real pty
-const TERMINAL_SESSION: { cmd: string; out?: string }[] = [
-    {
-        cmd: "git status -sb",
-        out: "## main...origin/main [ahead 1]\n M web/src/styles.css\n M web/src/routes/ui/p/$project_id.tsx\n?? notes.md",
-    },
-    { cmd: "git log --oneline -3", out: "1e2e533 /\ne585b98 //\n7a8347a pocket-git ui" },
-    { cmd: "vp check", out: "checked 142 files in 1.2s\nno issues found" },
-    { cmd: "vp test", out: "✓ src/lib/diff.test.ts (12)\n✓ src/lib/graph.test.ts (8)\n\nTest Files  2 passed (2)" },
-];
-
-const SIDEBAR_MIN = 240;
-const SIDEBAR_MAX = 560;
-const SIDEBAR_DEFAULT = 320;
-const SIDEBAR_KEY = "workspace.sidebarWidth";
-const SIDEBAR_OPEN_KEY = "workspace.sidebarOpen";
-const GRAPH_TAB: EditorTab = { id: "git-graph", name: "Git Graph", kind: "graph", pinned: true };
-
-function loadSidebarWidth() {
-    try {
-        const saved = Number(localStorage.getItem(SIDEBAR_KEY));
-        if (saved >= SIDEBAR_MIN && saved <= SIDEBAR_MAX) return saved;
-    } catch {
-        // storage unavailable, use default
-    }
-    return SIDEBAR_DEFAULT;
-}
-
-function loadSidebarOpen() {
-    try {
-        return localStorage.getItem(SIDEBAR_OPEN_KEY) !== "0";
-    } catch {
-        return true;
-    }
-}
-
-function saveSetting(key: string, value: string) {
-    try {
-        localStorage.setItem(key, value);
-    } catch {
-        // storage unavailable, setting just won't persist
-    }
-}
-
 /** project name / current branch, both from the API; tapping either opens the repository sheet */
-function RepoCrumb({ projectId, onOpenBranches }: { projectId: string; onOpenBranches: () => void }) {
+function RepoCrumb({
+    projectId,
+    onOpenBranches,
+    onOpenSettings,
+}: {
+    projectId: string;
+    onOpenBranches: () => void;
+    onOpenSettings: () => void;
+}) {
     const { data: projects } = useQuery(projectsOptions);
     const { data: branches } = useQuery(gitBranchesOptions(projectId));
     const [menuOpen, setMenuOpen] = useState(false);
@@ -138,6 +95,7 @@ function RepoCrumb({ projectId, onOpenBranches }: { projectId: string; onOpenBra
                 open={menuOpen}
                 onOpenChange={setMenuOpen}
                 onSwitchBranch={onOpenBranches}
+                onOpenSettings={onOpenSettings}
             />
         </div>
     );
@@ -160,12 +118,42 @@ function LiveDot({ live }: { live: boolean }) {
 
 function RouteComponent() {
     const { project_id } = Route.useParams();
-    // keyed: switching project remounts the workspace, so no tabs, searches or folders leak across
-    return <Workspace key={project_id} project_id={project_id} />;
+    // keyed: switching project remounts the workspace, so no searches or folders leak across
+    return (
+        <WorkspaceProvider key={project_id} projectId={project_id}>
+            <Workspace project_id={project_id} />
+        </WorkspaceProvider>
+    );
+}
+
+/** Asks before leaving the project, or the page, while any of its files has unsaved edits. */
+function useLeaveGuard(projectId: string) {
+    const hasUnsaved = useCallback(
+        () => Object.keys(getWorkspaceStore(projectId).getState().drafts).length > 0,
+        [projectId],
+    );
+    const leavesUnsaved = useCallback(
+        ({ current, next }: { current: { pathname: string }; next: { pathname: string } }) =>
+            hasUnsaved() && current.pathname !== next.pathname,
+        [hasUnsaved],
+    );
+    return useBlocker({ shouldBlockFn: leavesUnsaved, enableBeforeUnload: hasUnsaved, withResolver: true });
+}
+
+/** Remembers which of a phone's two panes is on screen, and goes back to it on the next visit. */
+function useRememberedPane() {
+    const { activePanel, snapTo } = usePanelSnap();
+    const [remembered] = useState(() => useLayout.getState().mobilePane);
+    useEffect(() => snapTo(remembered === "sidebar" ? "sidebar" : "editor"), [snapTo, remembered]);
+    useEffect(
+        () => useLayout.getState().update({ mobilePane: activePanel === "sidebar" ? "sidebar" : "workspace" }),
+        [activePanel],
+    );
 }
 
 function Workspace({ project_id }: { project_id: string }) {
     const { containerRef, onScroll, snapTo } = usePanelSnap();
+    useRememberedPane();
     // expanded dirs belong to one project; switching resets them. Live updates refresh the tree on outside edits.
     const enterProject = useWorkspace((s) => s.enterProject);
     useEffect(() => enterProject(project_id), [enterProject, project_id]);
@@ -178,129 +166,47 @@ function Workspace({ project_id }: { project_id: string }) {
             (c) => c.path,
         ),
     ).size;
-    const counts: Partial<Record<NavTab, number>> = { changes: changedFiles || undefined };
-    const [sidebarWidth, setSidebarWidth] = useState(loadSidebarWidth);
-    const [sidebarOpen, setSidebarOpenState] = useState(loadSidebarOpen);
-    const resizeSidebar = (width: number) => {
-        setSidebarWidth(width);
-        saveSetting(SIDEBAR_KEY, String(width));
-    };
-    const setSidebarOpen = (open: boolean) => {
-        setSidebarOpenState(open);
-        saveSetting(SIDEBAR_OPEN_KEY, open ? "1" : "0");
-    };
+    const counts: Partial<Record<SidebarView, number>> = { changes: changedFiles || undefined };
+    const sidebarView = useLayout((s) => s.sidebarView);
+    const sidebarOpen = useLayout((s) => s.sidebarOpen);
+    const sidebarWidth = useLayout((s) => s.sidebarWidth);
+    const updateLayout = useLayout((s) => s.update);
+    const setSidebarView = (view: SidebarView) => updateLayout({ sidebarView: view });
+    const setSidebarOpen = (open: boolean) => updateLayout({ sidebarOpen: open });
     // Ctrl/Cmd+B toggles the sidebar on wide screens, like VS Code
     useEffect(() => {
         const onKeyDown = (e: KeyboardEvent) => {
             if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "b") return;
             if (!window.matchMedia("(min-width: 768px)").matches) return;
             e.preventDefault();
-            setSidebarOpenState((open) => {
-                saveSetting(SIDEBAR_OPEN_KEY, open ? "0" : "1");
-                return !open;
-            });
+            const { sidebarOpen, update } = useLayout.getState();
+            update({ sidebarOpen: !sidebarOpen });
         };
         window.addEventListener("keydown", onKeyDown);
         return () => window.removeEventListener("keydown", onKeyDown);
     }, []);
-    const [active, setActive] = useState<NavTab>("files");
-    // tabs stay mounted so their state survives switching; the inactive ones are hidden
-    const mode = (tab: NavTab) => (tab === active ? "visible" : "hidden");
-    const [openTabs, setTabs] = useState<EditorTab[]>([GRAPH_TAB]);
-    const unsavedPaths = useWorkspace(
-        useShallow((s) => s.tabs.filter((t) => t.buffer !== undefined).map((t) => t.path)),
-    );
-    const tabs = openTabs.map((t) => ({
-        ...t,
-        dirty: (t.kind ?? "file") === "file" && t.path !== undefined && unsavedPaths.includes(t.path),
-    }));
-    // as in VS Code, the first edit keeps a preview tab, so the next tap cannot replace unsaved work
-    useEffect(() => {
-        setTabs((current) =>
-            current.map((t) =>
-                t.preview && (t.kind ?? "file") === "file" && t.path && unsavedPaths.includes(t.path)
-                    ? { ...t, preview: false }
-                    : t,
-            ),
-        );
-    }, [unsavedPaths]);
-    const leaving = useBlocker({ shouldBlockFn: leavesUnsaved, enableBeforeUnload: hasUnsaved, withResolver: true });
-    const [activeId, setActiveId] = useState<string | null>(GRAPH_TAB.id);
-    const activeTab = tabs.find((t) => t.id === activeId);
-    useEffect(() => snapTo("editor"), [snapTo]);
-    // open (or switch to) an editor tab. On a phone the editor is a separate panel, so slide to it first,
-    // then mount the tab in a transition: a heavy first render (the graph, a big file) can't stall the slide.
-    const openTab = (tab: EditorTab) => {
+    // sidebar panels stay mounted so their state survives switching; the inactive ones are hidden
+    const mode = (view: SidebarView) => (view === sidebarView ? "visible" : "hidden");
+
+    const activeId = useWs((s) => s.activeId);
+    const activePath = activeId === null ? undefined : pathOf(activeId);
+    const openEditor = useWs((s) => s.openEditor);
+    // open (or switch to) a tab. On a phone the editor is a separate panel, so slide to it first
+    const show = (input: EditorInput, options: { preview: boolean; pinned?: boolean }) => {
         snapTo("editor");
-        requestAnimationFrame(() =>
-            startTransition(() => {
-                setTabs((current) => {
-                    const next = current.some((existing) => existing.id === tab.id)
-                        ? current.map((existing) =>
-                              existing.id === tab.id ? { ...existing, ...tab, preview: false } : existing,
-                          )
-                        : [...current, tab];
-                    return [
-                        ...next.filter((existing) => existing.pinned),
-                        ...next.filter((existing) => !existing.pinned),
-                    ];
-                });
-                setActiveId(tab.id);
-            }),
-        );
+        requestAnimationFrame(() => openEditor(input, options));
     };
-    const openGraph = () => openTab(GRAPH_TAB);
     // VS Code preview tabs: a tap opens an italic preview that the next tap replaces; a double-tap
     // (or opening an already-open preview again with `pin`) keeps it.
-    const openPreview = (tab: EditorTab, pin: boolean) => {
-        snapTo("editor");
-        requestAnimationFrame(() =>
-            startTransition(() => {
-                setTabs((current) => {
-                    if (current.some((t) => t.id === tab.id)) {
-                        return current.map((t) =>
-                            t.id === tab.id ? { ...t, ...tab, preview: pin ? false : t.preview } : t,
-                        );
-                    }
-                    const added = { ...tab, preview: !pin };
-                    const replace = pin ? -1 : current.findIndex((t) => t.preview && t.path);
-                    return replace === -1 ? [...current, added] : current.map((t, i) => (i === replace ? added : t));
-                });
-                setActiveId(tab.id);
-            }),
-        );
-    };
-    const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
-    const openFile = (path: string, pin = false) =>
-        openPreview({ id: `file:${path}`, name: baseName(path), path }, pin);
+    const openFile = (path: string, pin = false) => show(fileInput(path), { preview: !pin });
     const openDiff = ({ path, origPath, staged }: { path: string; origPath?: string; staged: boolean }, pin = false) =>
-        openPreview(
-            {
-                id: diffId(path, staged),
-                kind: "diff",
-                name: baseName(path),
-                suffix: staged ? "(Staged)" : "(Changes)",
-                path,
-                origPath,
-                staged,
-                readOnly: true,
-            },
-            pin,
-        );
+        show(diffInput(path, staged, origPath), { preview: !pin });
+    const openGraph = () => show(graphInput(), { preview: false, pinned: true });
+    const openSettings = () => show(settingsInput(), { preview: false });
 
-    // The store keeps each open file's unsaved text, and tells the live-update stream which files
-    // are on screen, so outside edits refresh them.
-    useEffect(() => {
-        useWorkspace.setState((state) => ({
-            tabs: openTabs.flatMap((t): Tab[] => {
-                if (!t.path) return [];
-                const kind = t.kind === "diff" ? "diff" : "file";
-                const id = kind === "diff" ? diffId(t.path, t.staged === true) : t.path;
-                const existing = state.tabs.find((tab) => tab.id === id && tab.kind === kind);
-                return [existing ?? { id, kind, path: t.path, staged: t.staged }];
-            }),
-        }));
-    }, [openTabs]);
+    const leaving = useLeaveGuard(project_id);
+    const unsavedPaths = useWs(useShallow((s) => Object.keys(s.drafts)));
+    const discardDrafts = useWs((s) => s.discardDrafts);
 
     return (
         <div
@@ -319,10 +225,14 @@ function Workspace({ project_id }: { project_id: string }) {
                 )}
             >
                 <header className="flex h-10 items-center justify-between gap-2 border-b border-sidebar-border px-2 text-xs">
-                    <RepoCrumb projectId={project_id} onOpenBranches={() => setActive("branches")} />
+                    <RepoCrumb
+                        projectId={project_id}
+                        onOpenBranches={() => setSidebarView("branches")}
+                        onOpenSettings={openSettings}
+                    />
                     <div className="ml-auto flex items-center">
                         <LiveDot live={live} />
-                        <SyncStatusButton status={syncStatus} onClick={() => setActive("changes")} />
+                        <SyncStatusButton status={syncStatus} onClick={() => setSidebarView("changes")} />
                         <NotificationCenter />
                         <Button
                             type="button"
@@ -342,18 +252,18 @@ function Workspace({ project_id }: { project_id: string }) {
                 </header>
                 {/* loading */}
                 <section
-                    aria-label={active}
+                    aria-label={sidebarView}
                     data-project={project_id}
                     className="flex-1 min-h-0 overflow-y-auto flex flex-col"
                 >
                     <ErrorBoundary resetKeys={[project_id]} title="The sidebar failed to load">
                         <Activity mode={mode("files")}>
-                            <FilesTab projectId={project_id} activePath={activeTab?.path} onOpenFile={openFile} />
+                            <FilesTab projectId={project_id} activePath={activePath} onOpenFile={openFile} />
                         </Activity>
                         <Activity mode={mode("changes")}>
                             <ChangesTab
                                 projectId={project_id}
-                                activePath={activeTab?.path}
+                                activePath={activePath}
                                 onOpenFile={openFile}
                                 onOpenDiff={openDiff}
                                 onOpenGraph={openGraph}
@@ -367,13 +277,13 @@ function Workspace({ project_id }: { project_id: string }) {
                 <nav className="sticky bottom-0 grid grid-cols-3 border-t border-sidebar-border bg-card pb-[env(safe-area-inset-bottom)]">
                     {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
                         const count = counts[id];
-                        const isActive = id === active;
+                        const isActive = id === sidebarView;
                         return (
                             <button
                                 key={id}
                                 type="button"
                                 aria-current={isActive ? "page" : undefined}
-                                onClick={() => setActive(id)}
+                                onClick={() => setSidebarView(id)}
                                 className={cn(
                                     "flex min-h-14 flex-col items-center justify-center gap-1 px-2 text-[11px] font-medium transition-colors",
                                     isActive ? "text-primary" : "text-muted-foreground",
@@ -401,10 +311,10 @@ function Workspace({ project_id }: { project_id: string }) {
             {sidebarOpen && (
                 <PanelResizer
                     width={sidebarWidth}
-                    min={SIDEBAR_MIN}
-                    max={SIDEBAR_MAX}
-                    onChange={resizeSidebar}
-                    onReset={() => resizeSidebar(SIDEBAR_DEFAULT)}
+                    min={SIDEBAR_WIDTH.min}
+                    max={SIDEBAR_WIDTH.max}
+                    onChange={(width) => updateLayout({ sidebarWidth: width })}
+                    onReset={() => updateLayout({ sidebarWidth: SIDEBAR_WIDTH.default })}
                     onCollapse={() => setSidebarOpen(false)}
                 />
             )}
@@ -428,53 +338,9 @@ function Workspace({ project_id }: { project_id: string }) {
                     >
                         <PanelLeftOpen className="size-4" />
                     </Button>
-                    <TabStrip tabs={tabs} setTabs={setTabs} activeId={activeId} setActiveId={setActiveId} />
+                    <TabStrip />
                 </div>
-                <section
-                    className={cn(
-                        "min-h-0 flex-1 text-sm",
-                        // editors and diffs fill the panel and scroll themselves
-                        activeTab?.path ? "flex flex-col overflow-hidden" : "overflow-auto p-3",
-                    )}
-                >
-                    <ErrorBoundary resetKeys={[project_id, activeId]} title="This tab failed to load">
-                        {activeTab?.kind === "graph" ? (
-                            <GraphView projectId={project_id} />
-                        ) : activeTab?.kind === "terminal" ? (
-                            <div className="w-max min-w-full font-mono text-xs leading-5">
-                                {TERMINAL_SESSION.map(({ cmd, out }) => (
-                                    <div key={cmd} className="mb-2">
-                                        <div>
-                                            <span className="text-sidebar-primary">~/pocket-notes $</span> {cmd}
-                                        </div>
-                                        {out && <pre className="text-muted-foreground">{out}</pre>}
-                                    </div>
-                                ))}
-                                <div>
-                                    <span className="text-sidebar-primary">~/pocket-notes $</span>{" "}
-                                    <span className="animate-pulse">▍</span>
-                                </div>
-                            </div>
-                        ) : activeTab?.path ? (
-                            <Suspense fallback={<EditorSkeleton label={`Loading ${activeTab.path}`} />}>
-                                {activeTab.kind === "diff" ? (
-                                    <DiffViewer
-                                        key={activeTab.id}
-                                        projectId={project_id}
-                                        path={activeTab.path}
-                                        staged={activeTab.staged === true}
-                                        origPath={activeTab.origPath}
-                                        onOpenFile={() => openFile(activeTab.path!, true)}
-                                    />
-                                ) : (
-                                    <FileEditor key={activeTab.id} projectId={project_id} path={activeTab.path} />
-                                )}
-                            </Suspense>
-                        ) : (
-                            "No file open"
-                        )}
-                    </ErrorBoundary>
-                </section>
+                <EditorPanes projectId={project_id} />
             </section>
             <NativeDialog
                 open={leaving.status === "blocked"}
@@ -487,7 +353,14 @@ function Workspace({ project_id }: { project_id: string }) {
                     <Button type="button" variant="outline" onClick={() => leaving.reset?.()}>
                         Stay
                     </Button>
-                    <Button type="button" variant="destructive" onClick={() => leaving.proceed?.()}>
+                    <Button
+                        type="button"
+                        variant="destructive"
+                        onClick={() => {
+                            discardDrafts();
+                            leaving.proceed?.();
+                        }}
+                    >
                         Discard and leave
                     </Button>
                 </div>

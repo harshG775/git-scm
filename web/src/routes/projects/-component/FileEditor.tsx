@@ -13,15 +13,14 @@ import { editFile, keepMine, reloadFile, saveFile } from "#/lib/file-edits";
 import { checkFile } from "#/lib/live";
 import { notify } from "#/lib/notify";
 import { fileOptions } from "#/lib/queries";
-import { fileTab, useWorkspace } from "#/stores/workspace";
+import { useWs } from "#/workspace/context";
+import { getWorkspaceStore } from "#/workspace/store";
 import { EditorMessage, EditorSkeleton, EditorToolbar } from "./editor-parts";
 
-/** Editor for one project file. Unsaved text lives in the workspace store, so it survives tab switches. */
+/** Editor for one project file. Unsaved text lives in the tab store, so it survives tab switches. */
 export default function FileEditor({ projectId, path }: { projectId: string; path: string }) {
     const { data, error, isPending, refetch } = useQuery(fileOptions(projectId, path));
-    const dirty = useWorkspace((s) =>
-        s.tabs.some((t) => t.kind === "file" && t.path === path && t.buffer !== undefined),
-    );
+    const dirty = useWs((s) => s.drafts[path] !== undefined);
 
     // unsaved text is shown even if the file can no longer be read
     if (!dirty) {
@@ -45,9 +44,7 @@ function CodeEditor({
     dirty: boolean;
 }) {
     const queryClient = useQueryClient();
-    const changedOnDisk = useWorkspace((s) =>
-        s.tabs.some((t) => t.kind === "file" && t.path === path && t.changedOnDisk),
-    );
+    const changedOnDisk = useWs((s) => s.drafts[path]?.changedOnDisk === true);
     const [busy, setBusy] = useState(false);
     const host = useRef<HTMLDivElement>(null);
     const view = useRef<EditorView | null>(null);
@@ -89,7 +86,7 @@ function CodeEditor({
     // The view lives as long as this component, which is keyed by file.
     useEffect(() => {
         const created = new EditorView({
-            state: createState(fileTab(path)?.buffer ?? saved?.text ?? ""),
+            state: createState(getWorkspaceStore(projectId).getState().drafts[path]?.buffer ?? saved?.text ?? ""),
             parent: host.current!,
         });
         view.current = created;

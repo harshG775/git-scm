@@ -54,6 +54,7 @@ const render = (log: GitLog, selected: string | null = null, uncommittedCounts?:
             uncommittedCounts={uncommittedCounts}
             onSelect={() => {}}
             onMore={() => {}}
+            onOpenChanges={() => {}}
             loadingMore={false}
         />,
     );
