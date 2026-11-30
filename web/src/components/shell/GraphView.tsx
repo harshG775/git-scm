@@ -10,6 +10,7 @@ import { resync } from "#/lib/live";
 import { gitLogOptions, gitStatusOptions } from "#/lib/queries";
 import { timeAgo } from "#/lib/time";
 import { useIsDesktop } from "#/lib/use-media-query";
+import { useScrollRef, useViewState } from "#/workspace/use-view-state";
 
 export const ROW_H = 72;
 const PAD = 10;
@@ -19,6 +20,8 @@ const MIN_GRAPH = 92;
 const LINE = ["#3b82f6", "#22c55e", "#f59e0b", "#a855f7", "#ef4444", "#14b8a6", "#eab308", "#06b6d4"].slice(0, COLORS);
 const STASH = "#d946ef";
 const UNCOMMITTED = "#9ca3af";
+
+const SCOPES = ["current", "local", "all"] as const;
 
 const COLUMNS = "grid-cols-[auto_minmax(0,1fr)] md:grid-cols-[auto_minmax(0,1fr)_9rem_7rem_4.5rem]";
 const fullDate = (t: number) =>
@@ -30,12 +33,40 @@ const fullDate = (t: number) =>
         minute: "2-digit",
     });
 
-export function GraphView({ projectId, onOpenChanges }: { projectId: string; onOpenChanges: () => void }) {
+export function GraphView({
+    tabId,
+    projectId,
+    onOpenChanges,
+}: {
+    tabId: string;
+    projectId: string;
+    onOpenChanges: () => void;
+}) {
     const queryClient = useQueryClient();
     const desktop = useIsDesktop();
-    const [scope, setScope] = useState<"current" | "local" | "all">("current");
-    const [limit, setLimit] = useState(PAGE);
-    const [selected, setSelected] = useState<string | null>(null);
+    // The selection is only meaningful in the history it was made in, so scope and size are kept too.
+    const viewState = useViewState(tabId);
+    const { initial, save } = viewState;
+    const listRef = useScrollRef(viewState);
+    const [scope, setScope] = useState(() => SCOPES.find((s) => s === initial.scope) ?? "current");
+    const [limit, setLimit] = useState(() => (typeof initial.limit === "number" ? initial.limit : PAGE));
+    const [selected, setSelected] = useState(() =>
+        typeof initial.selectedSha === "string" ? initial.selectedSha : null,
+    );
+    const showScope = (next: (typeof SCOPES)[number]) => {
+        setScope(next);
+        setLimit(PAGE);
+        save({ scope: next, limit: PAGE });
+    };
+    const loadMore = () => {
+        setLimit(limit + PAGE);
+        save({ limit: limit + PAGE });
+    };
+    const select = (id: string) => {
+        const next = selected === id ? null : id;
+        setSelected(next);
+        save({ selectedSha: next ?? undefined });
+    };
     const { data: log, error, isPending, isPlaceholderData } = useQuery(gitLogOptions(projectId, scope, limit));
     const { data: status } = useQuery(gitStatusOptions(projectId));
     const uncommittedCounts = status
@@ -55,7 +86,7 @@ export function GraphView({ projectId, onOpenChanges }: { projectId: string; onO
                     aria-label="Branches shown"
                     className="ml-2 flex overflow-hidden rounded-md border text-xs"
                 >
-                    {(["current", "local", "all"] as const).map((s) => (
+                    {SCOPES.map((s) => (
                         <button
                             key={s}
                             type="button"
@@ -71,10 +102,7 @@ export function GraphView({ projectId, onOpenChanges }: { projectId: string; onO
                                 "h-8 px-3 md:h-6",
                                 scope === s ? "bg-muted font-medium" : "text-muted-foreground",
                             )}
-                            onClick={() => {
-                                setScope(s);
-                                setLimit(PAGE);
-                            }}
+                            onClick={() => showScope(s)}
                         >
                             {s === "current" ? "Current" : s === "local" ? "Local" : "All"}
                         </button>
@@ -104,8 +132,9 @@ export function GraphView({ projectId, onOpenChanges }: { projectId: string; onO
                     desktop={desktop}
                     selected={selected}
                     uncommittedCounts={uncommittedCounts}
-                    onSelect={(id) => setSelected((cur) => (cur === id ? null : id))}
-                    onMore={() => setLimit((l) => l + PAGE)}
+                    listRef={listRef}
+                    onSelect={select}
+                    onMore={loadMore}
                     onOpenChanges={onOpenChanges}
                     loadingMore={isPlaceholderData}
                 />
@@ -123,6 +152,7 @@ export function Graph({
     onMore,
     onOpenChanges,
     loadingMore,
+    listRef,
 }: {
     log: GitLog;
     desktop: boolean;
@@ -133,6 +163,8 @@ export function Graph({
     /** Shows the list of uncommitted changes. */
     onOpenChanges: () => void;
     loadingMore: boolean;
+    /** Attached to the element the commit list scrolls in. */
+    listRef?: React.Ref<HTMLDivElement>;
 }) {
     const items = buildItems(log, uncommittedCounts);
     if (items.length === 0) return <Message>No commits yet.</Message>;
@@ -148,7 +180,7 @@ export function Graph({
 
     return (
         <div className="flex min-h-0 flex-1 flex-col">
-            <div className="min-h-0 flex-[3] overflow-auto">
+            <div ref={listRef} className="min-h-0 flex-[3] overflow-auto">
                 <div className="min-w-0 md:min-w-[40rem]">
                     <div
                         className={cn(

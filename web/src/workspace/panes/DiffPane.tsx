@@ -10,6 +10,7 @@ export default function DiffPane({ projectId, tab }: EditorPaneProps) {
     return (
         <DiffViewer
             key={tab.id}
+            tabId={tab.id}
             projectId={projectId}
             path={resource.path}
             staged={resource.staged}

@@ -8,6 +8,8 @@ import { Button } from "#/components/ui/button";
 import { baseExtensions, useLanguage } from "#/lib/codemirror";
 import { gitVersionsOptions } from "#/lib/queries";
 import { useMediaQuery } from "#/lib/use-media-query";
+import { useViewState } from "#/workspace/use-view-state";
+import { rememberScroll, scrollPosition } from "#/workspace/view-state";
 import { EditorMessage, EditorSkeleton, EditorToolbar } from "./editor-parts";
 
 const COLLAPSE = { margin: 3, minSize: 4 };
@@ -17,12 +19,14 @@ const normalize = (text: string) => text.replace(/\r\n?/g, "\n");
 
 /** Read-only diff of one file: unified on narrow screens, side by side on wide ones. */
 export default function DiffViewer({
+    tabId,
     projectId,
     path,
     staged,
     origPath,
     onOpenFile,
 }: {
+    tabId: string;
     projectId: string;
     path: string;
     staged: boolean;
@@ -34,7 +38,9 @@ export default function DiffViewer({
     const language = useLanguage(path);
     const wide = useMediaQuery("(min-width: 1024px)");
     const host = useRef<HTMLDivElement>(null);
-    const scroll = useRef(0);
+    const viewState = useViewState(tabId);
+    // where the reader is, and in which layout: a position means nothing in the other one
+    const reading = useRef({ layout: viewState.initial.layout, position: scrollPosition(viewState.initial) });
 
     const original = data?.original;
     const modified = data?.modified;
@@ -77,10 +83,15 @@ export default function DiffViewer({
             scroller = unified.scrollDOM;
             destroy = () => unified.destroy();
         }
-        // a refreshed diff stays where the reader was
-        scroller.scrollTop = scroll.current;
+        // a refreshed or reopened diff stays where the reader was
+        const layout = wide ? "split" : "unified";
+        const start = reading.current.layout === layout ? reading.current.position : undefined;
+        const forget = rememberScroll(scroller, start, (position) => {
+            reading.current = { layout, position };
+            viewState.save({ ...position, layout });
+        });
         return () => {
-            scroll.current = scroller.scrollTop;
+            forget();
             destroy();
         };
     }, [original, modified, shown, language, wide, path]);

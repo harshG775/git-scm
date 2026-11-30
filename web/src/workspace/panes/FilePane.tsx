@@ -5,5 +5,5 @@ import type { EditorPaneProps } from "../registry";
 export default function FilePane({ projectId, tab }: EditorPaneProps) {
     const resource = parseResource(tab.resource);
     if (resource?.type !== "file") return null;
-    return <FileEditor key={tab.id} projectId={projectId} path={resource.path} />;
+    return <FileEditor key={tab.id} tabId={tab.id} projectId={projectId} path={resource.path} />;
 }

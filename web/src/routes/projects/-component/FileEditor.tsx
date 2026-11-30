@@ -15,10 +15,12 @@ import { notify } from "#/lib/notify";
 import { fileOptions } from "#/lib/queries";
 import { useWs } from "#/workspace/context";
 import { getWorkspaceStore } from "#/workspace/store";
+import { useViewState } from "#/workspace/use-view-state";
+import { rememberScroll, scrollPosition } from "#/workspace/view-state";
 import { EditorMessage, EditorSkeleton, EditorToolbar } from "./editor-parts";
 
 /** Editor for one project file. Unsaved text lives in the tab store, so it survives tab switches. */
-export default function FileEditor({ projectId, path }: { projectId: string; path: string }) {
+export default function FileEditor({ tabId, projectId, path }: { tabId: string; projectId: string; path: string }) {
     const { data, error, isPending, refetch } = useQuery(fileOptions(projectId, path));
     const dirty = useWs((s) => s.drafts[path] !== undefined);
 
@@ -28,15 +30,17 @@ export default function FileEditor({ projectId, path }: { projectId: string; pat
         // binary, too large, deleted... git's and the server's own message
         if (error) return <EditorMessage error={error.message} onRetry={() => refetch()} />;
     }
-    return <CodeEditor projectId={projectId} path={path} saved={data} dirty={dirty} />;
+    return <CodeEditor tabId={tabId} projectId={projectId} path={path} saved={data} dirty={dirty} />;
 }
 
 function CodeEditor({
+    tabId,
     projectId,
     path,
     saved,
     dirty,
 }: {
+    tabId: string;
     projectId: string;
     path: string;
     /** What is on disk, as last read; missing only while dirty and unreadable. */
@@ -46,6 +50,7 @@ function CodeEditor({
     const queryClient = useQueryClient();
     const changedOnDisk = useWs((s) => s.drafts[path]?.changedOnDisk === true);
     const [busy, setBusy] = useState(false);
+    const viewState = useViewState(tabId);
     const host = useRef<HTMLDivElement>(null);
     const view = useRef<EditorView | null>(null);
     const language = useLanguage(path);
@@ -90,9 +95,12 @@ function CodeEditor({
             parent: host.current!,
         });
         view.current = created;
+        const start = scrollPosition(viewState.initial);
+        const forget = rememberScroll(created.scrollDOM, start, (position) => viewState.save({ ...position }));
         // the cached text may be from before the tab was last closed or hidden
         void checkFile(queryClient, projectId, path);
         return () => {
+            forget();
             view.current = null;
             created.destroy();
         };

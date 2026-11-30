@@ -7,11 +7,11 @@ import { editorRegistry } from "#/workspace/registry";
 import { EditorSkeleton } from "./editor-parts";
 
 const PANE_CLASS: Record<TabType, string> = {
-    // editors and diffs fill the panel and scroll themselves
+    // these fill the panel and scroll themselves, so that they can remember where they were
     file: "flex flex-col overflow-hidden",
     diff: "flex flex-col overflow-hidden",
+    settings: "flex flex-col overflow-hidden",
     "git-graph": "overflow-auto p-3",
-    settings: "overflow-auto",
 };
 
 /**

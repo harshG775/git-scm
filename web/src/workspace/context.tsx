@@ -8,7 +8,8 @@ export function WorkspaceProvider({ projectId, children }: { projectId: string; 
     return <WorkspaceContext value={getWorkspaceStore(projectId)}>{children}</WorkspaceContext>;
 }
 
-function useProvidedStore() {
+/** The surrounding project's store, for reading or writing without re-rendering on its changes. */
+export function useWorkspaceStore() {
     const store = useContext(WorkspaceContext);
     if (!store) throw new Error("useWs needs a WorkspaceProvider above it");
     return store;
@@ -16,11 +17,11 @@ function useProvidedStore() {
 
 /** Reads the surrounding project's tabs; re-renders when what `selector` returns changes. */
 export function useWs<T>(selector: (state: WorkspaceState) => T): T {
-    return useStore(useProvidedStore(), selector);
+    return useStore(useWorkspaceStore(), selector);
 }
 
 /** False until the stored tabs have arrived, or it is known that they cannot be had for now. */
 export function useHydrated(): boolean {
-    const store = useProvidedStore();
+    const store = useWorkspaceStore();
     return useSyncExternalStore(store.persist.onFinishHydration, store.persist.hasHydrated);
 }

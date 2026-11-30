@@ -2,7 +2,7 @@
 
 **Audience:** Claude Code, working in the git-scm repo (Go server in `server/`, React SPA in `web/`, runs inside Termux on Android).
 **Suggested location:** `docs/workspace-tabs-plan.md` (a `PLAN.md` already exists at the repo root, so this file is named differently).
-**Status:** the audit is done ([docs/workspace-audit.md](docs/workspace-audit.md)). The UI runs on the tab store, URL mapping helpers and editor registry in `web/src/workspace/`; the active tab is in the URL; tabs are saved by the Go server, and layout in each browser (`web/src/stores/layout.ts`). Phases 5 to 7 are open.
+**Status:** the audit is done ([docs/workspace-audit.md](docs/workspace-audit.md)). The UI runs on the tab store, URL mapping helpers and editor registry in `web/src/workspace/`; the active tab is in the URL; tabs are saved by the Go server, and layout in each browser (`web/src/stores/layout.ts`). Each tab's scroll position, and the graph's selection, are saved with it. Phases 6 and 7 are open.
 
 ---
 
@@ -148,20 +148,13 @@ DELETE /api/p/{id}/workspace   204 (reset)
 
 ## 8. Phases
 
-### Phase 5: Per-tab view state
-
-- The store already saves `viewState` and drops it with its tab, and `server-storage.ts` debounces and flushes writes. What is missing is panes reading and writing it.
-- `viewState[tabId]` holds scroll position, selected commit sha, and similar. Panes read initial values on mount and write debounced (300 ms) on scroll or selection. Entries are removed when the tab closes.
-
-**Done when:** after switching tabs and after a full reload, scroll position and selected commit are restored.
-
 ### Phase 6: Mobile polish
 
 - Scroll the active tab into view when `activeId` changes: `scrollIntoView({ inline: 'center', block: 'nearest' })`.
 - Close buttons get a hit area of at least 40x40px without changing their visual size. Optional: swipe a tab to close it.
 - Tab switcher: on mobile, the overflow control opens a bottom sheet listing all tabs (tap to activate, x or swipe to close). A grid view is a later enhancement.
 - **Back button:** overlays (drawer, tab switcher, bottom sheet) push a history entry so Back closes them. Tab changes keep using `replace`. See decision 4 in section 10.
-- Cap `keepAlive` to the Git Graph plus at most one other pane on narrow viewports.
+- Cap `keepAlive` to the Git Graph plus at most one other pane on narrow viewports. (Only the graph is kept alive today, and an unmounted pane now comes back where it was.)
 - Optional: in the graph on mobile, allow commit messages to wrap to two lines or expand on tap.
 
 **Done when:** the manual checklist in section 9 passes on a real phone running the server in Termux.
@@ -212,4 +205,4 @@ DELETE /api/p/{id}/workspace   204 (reset)
 
 ## 12. Kickoff prompt to paste into Claude Code
 
-> Read `temp.md` and `docs/workspace-audit.md` fully. Implement **Phase 5 only**: run typecheck, lint, and tests, list what I should check manually on my phone, commit with a conventional message, remove the finished phase from `temp.md`, then wait for my go-ahead.
+> Read `temp.md` and `docs/workspace-audit.md` fully. Implement **Phase 6 only**: run typecheck, lint, and tests, list what I should check manually on my phone, commit with a conventional message, remove the finished phase from `temp.md`, then wait for my go-ahead.
