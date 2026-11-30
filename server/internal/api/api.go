@@ -18,20 +18,22 @@ import (
 	"github.com/harshG775/git-scm/server/internal/config"
 	"github.com/harshG775/git-scm/server/internal/pathguard"
 	"github.com/harshG775/git-scm/server/internal/watch"
+	"github.com/harshG775/git-scm/server/internal/workspace"
 )
 
 const maxFileSize = 5 << 20 // 5 MiB
 
 type API struct {
-	store    *config.Store
-	hub      *watch.Hub
-	gitLocks gitLocks
-	wmu      sync.Mutex // serializes file saves so check-and-replace is atomic between requests
+	store      *config.Store
+	hub        *watch.Hub
+	workspaces *workspace.Store
+	gitLocks   gitLocks
+	wmu        sync.Mutex // serializes file saves so check-and-replace is atomic between requests
 }
 
 // Register mounts all /api routes on mux.
 func Register(mux *http.ServeMux, store *config.Store, hub *watch.Hub) {
-	a := &API{store: store, hub: hub}
+	a := &API{store: store, hub: hub, workspaces: workspace.Open(store.Dir())}
 	mux.HandleFunc("GET /api/health", a.health)
 	mux.HandleFunc("GET /api/projects", a.listProjects)
 	mux.HandleFunc("POST /api/projects", a.openProject)
@@ -42,6 +44,7 @@ func Register(mux *http.ServeMux, store *config.Store, hub *watch.Hub) {
 	mux.HandleFunc("PUT /api/p/{id}/file", a.writeFile)
 	a.registerGit(mux)
 	a.registerConfig(mux)
+	a.registerWorkspace(mux)
 	mux.HandleFunc("PUT /api/p/{id}/watch", a.setWatch)
 	mux.HandleFunc("GET /api/p/{id}/events", a.events)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {

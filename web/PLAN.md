@@ -5,7 +5,7 @@ API shape: see [../PLAN.md](../PLAN.md).
 
 ## Decisions
 
-- State: server data in Query; Zustand for tabs and unsaved text (`src/workspace/store.ts`, per project), layout
+- State: server data in Query; Zustand for tabs and unsaved text (`src/workspace/store.ts`, per project; tabs are saved on the server), layout
   (`src/stores/layout.ts`) and the sidebar's contents (`src/stores/workspace.ts`). Active file in the URL.
 - Mobile-first: drawer sidebar + bottom nav on phones; VS Code layout at `md+`.
   Snap-scroll tab strip, `100dvh`, safe-area insets, 44px touch targets, long-press menus.

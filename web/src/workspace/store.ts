@@ -1,7 +1,8 @@
 // The open tabs of one project. No UI here: components read it through context.tsx.
 import { createStore } from "zustand/vanilla";
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
-import { editorInput, fileInput, graphInput, parseResource, type EditorInput, type Tab } from "./model";
+import { editorInput, fileInput, graphInput, parseResource, pathOf, type EditorInput, type Tab } from "./model";
+import { serverStorage } from "./server-storage";
 
 /** What a pane wants back when it is shown again, such as its scroll position. */
 export type ViewState = { scrollTop?: number; selectedSha?: string; [key: string]: unknown };
@@ -141,30 +142,35 @@ export function restore(stored: unknown): WorkspaceData {
     };
 }
 
-/** localStorage that never throws: in private mode, or when full, tabs are just not remembered. */
-export const browserStorage: StateStorage = {
-    getItem: (name) => {
-        try {
-            return localStorage.getItem(name);
-        } catch {
-            return null;
-        }
-    },
-    setItem: (name, value) => {
-        try {
-            localStorage.setItem(name, value);
-        } catch {
-            // see above
-        }
-    },
-    removeItem: (name) => {
-        try {
-            localStorage.removeItem(name);
-        } catch {
-            // see above
-        }
-    },
-};
+/**
+ * For a page that had to start without the stored tabs, once `text` arrives: they come back, next to
+ * what was opened meanwhile, and a tab chosen meanwhile stays active. The Git Graph that an empty
+ * workspace starts on does not count as opened.
+ */
+export function recover(current: WorkspaceState, text: string): WorkspaceData {
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(text);
+    } catch {
+        return current;
+    }
+    const stored = restore(isRecord(parsed) ? parsed.state : undefined);
+    const opened = current.tabs.filter((t) => t.type !== "git-graph" && !has(stored, t.id));
+    const chosen = current.tabs.find((t) => t.id === current.activeId && t.type !== "git-graph");
+    const activeId = chosen?.id ?? stored.activeId;
+    const merged = restore({
+        tabs: [...stored.tabs, ...opened],
+        activeId,
+        mru: [activeId, ...current.mru, ...stored.mru],
+        viewState: { ...stored.viewState, ...current.viewState },
+    });
+    // restoring forgets which tabs hold unsaved text
+    const tabs = merged.tabs.map((t) => {
+        const path = t.type === "file" ? pathOf(t.resource) : undefined;
+        return path !== undefined && current.drafts[path] ? { ...t, dirty: true, preview: false } : t;
+    });
+    return { ...merged, tabs };
+}
 
 // Text that is not JSON counts as nothing stored. Left to throw, hydration would never finish.
 const readable = (text: string | null) => {
@@ -190,7 +196,7 @@ const jsonStorage = (storage: StateStorage) =>
 export const storageKey = (projectId: string) => `git-scm:tabs:${projectId}`;
 
 /** `firstRun` is what the workspace shows while nothing has been stored for it. */
-export function createWorkspaceStore(projectId: string, storage: StateStorage = browserStorage, firstRun?: unknown) {
+export function createWorkspaceStore(projectId: string, storage: StateStorage, firstRun?: unknown) {
     return createStore<WorkspaceState>()(
         persist(
             (set) => ({
@@ -312,12 +318,20 @@ const stores = new Map<string, WorkspaceStore>();
 
 const FIRST_RUN = { tabs: [{ ...graphInput(), pinned: true }] };
 
-/** One store per project for the life of the page. `storage` only matters on the first call. */
+/**
+ * One store per project for the life of the page, kept on the server unless the first call names
+ * another `storage`. It starts hydrating at once; see `persist.hasHydrated()`.
+ */
 export function getWorkspaceStore(projectId: string, storage?: StateStorage): WorkspaceStore {
-    let store = stores.get(projectId);
-    if (!store) {
-        store = createWorkspaceStore(projectId, storage, FIRST_RUN);
-        stores.set(projectId, store);
+    const existing = stores.get(projectId);
+    if (existing) return existing;
+    let backing = storage;
+    if (!backing) {
+        const server = serverStorage(projectId);
+        server.onRecover((text) => store.setState(recover(store.getState(), text)));
+        backing = server;
     }
+    const store: WorkspaceStore = createWorkspaceStore(projectId, backing, FIRST_RUN);
+    stores.set(projectId, store);
     return store;
 }

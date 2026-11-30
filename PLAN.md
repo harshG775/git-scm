@@ -47,6 +47,7 @@ UX modeled on VS Code (Welcome tab, Explorer, file tabs, built-in SCM view).
 | POST | `/api/p/{id}/git/merge` | `{name}`; a merge that conflicts is aborted and returns 422 listing the files |
 | POST | `/api/p/{id}/git/pull` | optional `{operation}`: `fetch-all`, `pull-ff`, `pull-ff-only` (default), or `pull-rebase`; returns `{output}` |
 | POST | `/api/p/{id}/git/push` | returns `{output}` |
+| GET, PUT, DELETE | `/api/p/{id}/workspace` | the project's open tabs, stored as `workspaces/{id}.json` in the config directory; GET returns 204 if there is none; PUT takes any JSON up to 1 MiB (400 invalid, 413 too large) |
 | PUT | `/api/p/{id}/watch?client=` | `{dirs, files}` the client has expanded or open; 404 until its stream is open |
 | GET | `/api/p/{id}/events?client=` | SSE: `ready`, `git`, `file {path}`, `dir {path}`; `client` is a random id the page picks |
 | GET, PUT | `/api/p/{id}/git/config` | repository git config overrides: GET returns `{path, values}`, PUT `{key, value}`; an empty value removes the override |

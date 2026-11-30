@@ -80,6 +80,9 @@ func Open(dir string) (*Store, error) {
 	return s, nil
 }
 
+// Dir is the directory the config is kept in; other per-user data belongs there too.
+func (s *Store) Dir() string { return filepath.Dir(s.path) }
+
 // Projects returns recent projects, most recently opened first.
 func (s *Store) Projects() []Project {
 	s.mu.Lock()

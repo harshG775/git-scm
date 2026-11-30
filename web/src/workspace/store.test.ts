@@ -1,7 +1,7 @@
-import { beforeEach, expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import type { StateStorage } from "zustand/middleware";
 import { diffInput, fileInput, graphInput, settingsInput } from "./model";
-import { createWorkspaceStore, getWorkspaceStore, restore, storageKey, type WorkspaceData } from "./store";
+import { createWorkspaceStore, getWorkspaceStore, recover, restore, storageKey, type WorkspaceData } from "./store";
 
 function memoryStorage(initial?: string) {
     const items = new Map<string, string>(initial === undefined ? [] : [[storageKey("p"), initial]]);
@@ -388,4 +388,88 @@ test("there is one store per project", () => {
     const first = getWorkspaceStore("one", memoryStorage());
     expect(getWorkspaceStore("one")).toBe(first);
     expect(getWorkspaceStore("two", memoryStorage())).not.toBe(first);
+});
+
+/** What the server would hold for a workspace with these tabs open. */
+function storedBy(actions: (state: ReturnType<typeof createWorkspaceStore>) => void) {
+    const other = memoryStorage();
+    actions(createWorkspaceStore("p", other));
+    return other.items.get(storageKey("p"))!;
+}
+
+const firstRun = () => {
+    store = createWorkspaceStore("p", memoryStorage(), { tabs: [{ ...graphInput(), pinned: true }] });
+};
+
+test("stored tabs that arrive late replace an untouched first-run workspace", () => {
+    firstRun();
+    const stored = storedBy((other) => {
+        other.getState().openEditor(a, keep);
+        other.getState().openEditor(b, keep);
+        other.getState().activate(A);
+    });
+    const merged = recover(s(), stored);
+    assertInvariants(merged);
+    expect(
+        merged.tabs.map((t) => t.id),
+        "a graph the user had closed stays closed",
+    ).toEqual([A, B]);
+    expect(merged.activeId).toBe(A);
+});
+
+test("tabs opened while waiting stay, and the chosen one stays active", () => {
+    firstRun();
+    s().openEditor(c, keep);
+    s().openEditor(a);
+    s().setBuffer("a", "unsaved");
+    const stored = storedBy((other) => {
+        other.getState().openEditor(a, keep);
+        other.getState().openEditor(b);
+    });
+    s().activate(C);
+    const merged = recover(s(), stored);
+    assertInvariants(merged);
+    expect(merged.tabs.map((t) => t.id)).toEqual([A, B, C]);
+    expect(merged.activeId).toBe(C);
+    expect(merged.tabs.find((t) => t.id === A)).toMatchObject({ dirty: true, preview: false });
+});
+
+test("unreadable stored text changes nothing", () => {
+    s().openEditor(a);
+    expect(recover(s(), "{oops")).toBe(s());
+});
+
+afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+});
+
+test("by default a project's tabs come from the server, and survive it being down at first", async () => {
+    vi.useFakeTimers();
+    const stored = storedBy((other) => other.getState().openEditor(a, keep));
+    let down = true;
+    const puts: string[] = [];
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async (_url: string, init?: RequestInit) => {
+            if (down) throw new TypeError("offline");
+            if (init?.method !== "PUT") return new Response(stored);
+            puts.push(init.body as string);
+            return new Response(null, { status: 204 });
+        }),
+    );
+    const served = getWorkspaceStore("served");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(served.persist.hasHydrated(), "the page does not wait for a server that is down").toBe(true);
+    expect(served.getState().tabs.map((t) => t.id)).toEqual([graphInput().resource]);
+    served.getState().openEditor(b, keep);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(puts).toEqual([]);
+    down = false;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(served.getState().tabs.map((t) => t.id)).toEqual([A, B]);
+    expect(served.getState().activeId).toBe(B);
+    expect(puts).toHaveLength(1);
+    expect(puts[0]).toContain(A);
+    expect(puts[0]).toContain(B);
 });

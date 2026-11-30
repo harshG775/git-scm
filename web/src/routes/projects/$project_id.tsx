@@ -23,7 +23,7 @@ import { gitBranchesOptions, gitStatusOptions, projectsOptions } from "#/lib/que
 import { SIDEBAR_WIDTH, useLayout, type SidebarView } from "#/stores/layout";
 import { useWorkspace } from "#/stores/workspace";
 import { cn } from "#/lib/utils";
-import { useWs, WorkspaceProvider } from "#/workspace/context";
+import { useHydrated, useWs, WorkspaceProvider } from "#/workspace/context";
 import { diffInput, fileInput, graphInput, pathOf, settingsInput, type EditorInput } from "#/workspace/model";
 import { fromPath, isInProject } from "#/workspace/paths";
 import { getWorkspaceStore } from "#/workspace/store";
@@ -34,6 +34,7 @@ import { RoutedEditor } from "./-component/RoutedEditor";
 import { RepoMenu } from "./-component/RepoMenu";
 import { SyncStatusButton, useSyncStatus } from "./-component/sync";
 import { TabStrip } from "./-component/TabStrip";
+import { WorkspaceSkeleton } from "./-component/WorkspaceSkeleton";
 
 export const Route = createFileRoute("/projects/$project_id")({
     component: RouteComponent,
@@ -122,9 +123,14 @@ function RouteComponent() {
     // keyed: switching project remounts the workspace, so no searches or folders leak across
     return (
         <WorkspaceProvider key={project_id} projectId={project_id}>
-            <Workspace project_id={project_id} />
+            <HydratedWorkspace project_id={project_id} />
         </WorkspaceProvider>
     );
+}
+
+/** The workspace, once its tabs are here: everything in it, the URL sync included, starts from them. */
+function HydratedWorkspace({ project_id }: { project_id: string }) {
+    return useHydrated() ? <Workspace project_id={project_id} /> : <WorkspaceSkeleton />;
 }
 
 /** Asks before leaving the project, or the page, while any of its files has unsaved edits. */

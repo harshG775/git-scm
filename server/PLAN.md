@@ -5,6 +5,8 @@ API shape: see [../PLAN.md](../PLAN.md).
 
 ## Decisions
 - Config + recent projects in `~/.git-scm/config.json`, migrated from the former `~/.git-csm` path when needed.
+- Open tabs in `~/.git-scm/workspaces/<id>.json`, never in the project. The server only checks that they are JSON.
+  Writes go to a temporary file, are synced and renamed over the old one, so a killed server leaves no partial file.
 - Path guard: one function resolves every client path (incl. symlinks) and rejects anything outside the project root.
 - Git status: `git status --porcelain=v2 -z --branch`. VS Code's `extensions/git` (MIT) is a behavior reference.
 - ETag = content hash (not mtime). `PUT` needs `If-Match`: 428 if missing, 412 if stale. Saves are serialized and the

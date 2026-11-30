@@ -7,7 +7,7 @@ architecture underneath them does not: the visible editor tabs are local React s
 separate persisted Zustand store holds another tab model. There is no editor registry, editor
 URL synchronization, or server-side workspace persistence.
 
-Since this audit, the active tab moved into the URL, and the UI moved to a single tab store, resource and URL helpers and an editor
+Since this audit, tabs are saved by the Go server, the active tab moved into the URL, and the UI moved to a single tab store, resource and URL helpers and an editor
 registry in [`web/src/workspace/`](../web/src/workspace/). The summary above and "Current
 implementation" below describe the code before that change.
 
@@ -61,7 +61,6 @@ React Router. The path guard is already implemented.
 
 | Phase | Existing coverage | What remains / adjustment |
 |---|---|---|
-| 4 — Server persistence | Only browser `localStorage` persistence exists; visible editor tabs themselves are not restored. | Add the workspace API and async hydration. Store data under the existing `config.DefaultDir()` (default `~/.git-scm`, overridable by `GIT_SCM_HOME`) rather than `os.UserConfigDir()`, so it honors the app's configured data location. Prefer the existing `/api/p/{id}/...` convention. |
 | 5 — View state | No per-tab view-state persistence. | Implement after store/route identity is stable. |
 | 6 — Mobile polish | Mobile sliding layout and active-tab scrolling exist. | Add remaining behaviors only as needed. The tab close controls are `size-8` (32px), below the plan's 40px target; no mobile tab-switcher sheet or overlay Back handling was found. |
 | 7 — Hardening/docs | Path containment and SPA/API 404 handling exist. | Reuse existing protections; add workspace payload validation, resource/error handling, tab caps, and docs as required. |

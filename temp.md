@@ -2,7 +2,7 @@
 
 **Audience:** Claude Code, working in the git-scm repo (Go server in `server/`, React SPA in `web/`, runs inside Termux on Android).
 **Suggested location:** `docs/workspace-tabs-plan.md` (a `PLAN.md` already exists at the repo root, so this file is named differently).
-**Status:** the audit is done ([docs/workspace-audit.md](docs/workspace-audit.md)). The UI runs on the tab store, URL mapping helpers and editor registry in `web/src/workspace/`; the active tab is in the URL; tabs are saved in `localStorage`, and layout in `web/src/stores/layout.ts`. Phases 4 to 7 are open.
+**Status:** the audit is done ([docs/workspace-audit.md](docs/workspace-audit.md)). The UI runs on the tab store, URL mapping helpers and editor registry in `web/src/workspace/`; the active tab is in the URL; tabs are saved by the Go server, and layout in each browser (`web/src/stores/layout.ts`). Phases 5 to 7 are open.
 
 ---
 
@@ -133,9 +133,9 @@ One splat route: `/projects/:projectId/*`. The layout never remounts when switch
 ## 7. API contract (Go)
 
 ```
-GET    /api/projects/{id}/workspace   200 application/json (PersistedWorkspace) | 204 if none yet
-PUT    /api/projects/{id}/workspace   204; body must be valid JSON, max 1 MiB
-DELETE /api/projects/{id}/workspace   204 (reset)
+GET    /api/p/{id}/workspace   200 application/json ({ state: PersistedWorkspace without v, version }) | 204 if none yet
+PUT    /api/p/{id}/workspace   204; body must be valid JSON, max 1 MiB
+DELETE /api/p/{id}/workspace   204 (reset)
 ```
 
 - **Storage path:** under `config.DefaultDir()` (default `~/.git-scm`, or the configured `GIT_SCM_HOME`), in `workspaces/<id>.json`. This keeps workspace data with the app's existing device-local config.
@@ -148,24 +148,9 @@ DELETE /api/projects/{id}/workspace   204 (reset)
 
 ## 8. Phases
 
-### Phase 4: Server persistence
-
-- Go handlers from section 7, with `httptest` plus `t.TempDir()` tests: first-run 204, round trip, invalid id, oversize body, invalid JSON, and an atomic-write check.
-- Client `serverStorage(projectId)` adapter for the store:
-  - `getItem`: GET; 200 returns the text, anything else returns `null`.
-  - `setItem`: debounce 500 ms, then PUT.
-  - Flush pending writes on `visibilitychange` (hidden) and `pagehide` using `fetch(..., { keepalive: true })`. Mobile browsers do not reliably fire `beforeunload`.
-  - **Never PUT before a successful GET has completed.** If the initial GET fails (server down), start empty in memory and do not overwrite the stored file until a GET succeeds.
-- Hydration gate: show a skeleton until `store.persist.hasHydrated()`; mount the route sync after that.
-  Two things read the stored tabs at once today and must wait too: `useRouteSync` (it connects on mount, in
-  `RoutedEditor.tsx`) and `useRememberedPane` (it reads `activeId` on the first render).
-- A project with nothing stored starts on a pinned Git Graph (`getWorkspaceStore`). Keep that when the server answers 204.
-- One-time migration: if a `localStorage` workspace key (`git-scm:tabs:<projectId>`) exists and the server has no file, import it, then delete the local key.
-
-**Done when:** restarting the Go server and reopening the browser restores the same tabs; opening the project from a second browser shows the same tabs; no partial JSON file is ever left behind.
-
 ### Phase 5: Per-tab view state
 
+- The store already saves `viewState` and drops it with its tab, and `server-storage.ts` debounces and flushes writes. What is missing is panes reading and writing it.
 - `viewState[tabId]` holds scroll position, selected commit sha, and similar. Panes read initial values on mount and write debounced (300 ms) on scroll or selection. Entries are removed when the tab closes.
 
 **Done when:** after switching tabs and after a full reload, scroll position and selected commit are restored.
@@ -204,7 +189,7 @@ DELETE /api/projects/{id}/workspace   204 (reset)
 4. Stop and restart the Go server: workspace intact.
 5. Swipe Termux away from Android recents mid-use, restart the server: the workspace file is valid JSON.
 6. Delete a file on disk while its tab is open: the pane shows a message and the close button works.
-7. Open the same project in two browser clients on the Termux device: both load the same tabs; changes in one appear in the other after reload (last write wins).
+7. Open the same project in two browser clients on the Termux device: both load the same tabs; changes in one appear in the other after reload (last write wins). A reload also keeps the tab named in that browser's own URL.
 8. Check at about 380px and at desktop width: no layout regressions against current screenshots.
 9. Switch tabs rapidly 50 times: no URL flicker, no history growth, no console errors.
 
@@ -227,4 +212,4 @@ DELETE /api/projects/{id}/workspace   204 (reset)
 
 ## 12. Kickoff prompt to paste into Claude Code
 
-> Read `temp.md` and `docs/workspace-audit.md` fully. Implement **Phase 4 only**: run typecheck, lint, and tests, list what I should check manually on my phone, commit with a conventional message, remove the finished phase from `temp.md`, then wait for my go-ahead.
+> Read `temp.md` and `docs/workspace-audit.md` fully. Implement **Phase 5 only**: run typecheck, lint, and tests, list what I should check manually on my phone, commit with a conventional message, remove the finished phase from `temp.md`, then wait for my go-ahead.
